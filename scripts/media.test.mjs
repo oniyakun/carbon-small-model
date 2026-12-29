@@ -44,9 +44,10 @@ for (const format of ["png", "webp"]) {
   test(`normalizes ${format} to WebP and removes metadata`, async () => {
     const db = memoryStorage();
     const bytes = await image(1280, 40).withMetadata().toFormat(format).toBuffer();
-    const url = await uploadDataUrl(db, dataUrl(`image/${format}`, bytes), "shares", "image");
+    const { path, url } = await uploadDataUrl(db, dataUrl(`image/${format}`, bytes), "shares", "image");
     assert.equal(db.uploads.length, 1);
     const [file] = db.uploads;
+    assert.equal(path, file.path);
     assert.match(file.path, /^shares\/.+\.webp$/);
     assert.equal(url, `memory://media/${file.path}`);
     assert.equal(file.contentType, "image/webp");

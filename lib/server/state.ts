@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { PUBLIC_DEVICE_COLUMNS } from "../auth";
+import { firstPromptPage } from "../queue";
 import { broadcastRefresh } from "../realtime";
 import { createAdminClient } from "../supabase/admin";
 import { mailReady, verificationReady } from "./mail";
@@ -263,7 +264,8 @@ export async function buildAppState(
     if (result.error) throw result.error;
   }
   const device = { ...((deviceResult.data as DeviceRow | null) ?? deviceInput), account: deviceInput.account };
-  const dbQuestions = (questionsResult.data ?? []).slice(0, 60) as DbQuestion[];
+  const { recent: dbQuestions, olderPending, moreQuestions, feedCursor } =
+    firstPromptPage((questionsResult.data ?? []) as DbQuestion[]);
   const questionIds = dbQuestions.map((question) => question.id);
 
   const currentQuestionId = currentSession?.current_question_id as string | null;
@@ -338,6 +340,7 @@ export async function buildAppState(
   const questions: QuestionRecord[] = dbQuestions.map((question) =>
     toQuestionRecord(question, answerByQuestion.get(question.id) ?? null, device),
   );
+  for (const question of olderPending) questions.push(toQuestionRecord(question, null, device));
 
   let currentQuestion: QuestionRecord | null = null;
   const currentDb = currentQuestionResult.data as DbQuestion | null;
@@ -493,7 +496,8 @@ export async function buildAppState(
       context: workerContext,
     },
     questions,
-    moreQuestions: (questionsResult.data?.length ?? 0) > 60,
+    moreQuestions,
+    feedCursor,
     room_id: questions[0]?.room_id ?? null,
     queue: {
       waiting,

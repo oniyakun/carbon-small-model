@@ -64,5 +64,5 @@ export async function uploadDataUrl(
     cacheControl: "31536000",
   });
   if (error) throw error;
-  return supabase.storage.from("media").getPublicUrl(path).data.publicUrl;
+  return { path, url: supabase.storage.from("media").getPublicUrl(path).data.publicUrl };
 }

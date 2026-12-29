@@ -116,3 +116,74 @@ begin
 exception when sqlstate 'ZQA02' then null;
 end;
 $test$;
+
+-- Exercise the RPC and the database invariant independently. Nothing in this
+-- block commits, so these prompts cannot be picked up by other workers.
+do $one_turn$
+declare
+  asker uuid := gen_random_uuid();
+  worker uuid := gen_random_uuid();
+  first_turn record;
+  other_turn record;
+  follow_up record;
+  constraint_hit text;
+begin
+  insert into devices(id,auth_token,adult,credits) values
+    (asker,gen_random_uuid()::text,true,10),(worker,gen_random_uuid()::text,true,10);
+  select * into first_turn from send_prompt(asker,null,'first','any',3,'{}',null,null);
+  begin
+    perform send_prompt(asker,first_turn.room_id,'second','any',5,'{}','https://example.invalid/photo',null);
+    raise exception 'queued follow-up accepted';
+  exception when raise_exception then if sqlerrm <> 'ROOM_PENDING' then raise; end if; end;
+  begin
+    perform send_prompt(worker,first_turn.room_id,'foreign room','any',1,'{}',null,null);
+    raise exception 'room ownership lost';
+  exception when raise_exception then if sqlerrm <> 'NOT_ALLOWED' then raise; end if; end;
+  begin
+    perform create_question(asker,first_turn.room_id,'other writer','photo',2);
+    raise exception 'legacy writer bypassed pending guard';
+  exception when unique_violation then
+    get stacked diagnostics constraint_hit = constraint_name;
+    if constraint_hit <> 'questions_one_pending_per_room' then raise; end if;
+  end;
+  if (select credits from devices where id=asker) <> 9
+    or (select daily_multimodal_used from devices where id=asker) <> 0
+    or (select count(*) from token_ledger where device_id=asker) <> 1
+    or (select count(*) from questions where device_id=asker) <> 1
+    then raise exception 'rejected prompt had side effects'; end if;
+
+  select * into other_turn from send_prompt(asker,null,'another room','voice',4,'{}',null,null);
+  perform cancel_prompt(asker,other_turn.question_id,'queued',null);
+  select * into follow_up from send_prompt(asker,other_turn.room_id,'after cancel','normal',2,'{}',null,null);
+  if follow_up.room_id <> other_turn.room_id or follow_up.new_credits <> 8 then
+    raise exception 'independent room or cancellation did not unlock'; end if;
+  perform cancel_prompt(asker,follow_up.question_id,'queued',null);
+
+  update questions set created_at=now()-interval '7 days' where id=first_turn.question_id;
+  insert into questions(room_id,device_id,text,status,created_at)
+    select other_turn.room_id,asker,'past turn','expired',now()-interval '1 day' from generate_series(1,65);
+  if (select count(*) from prompt_feed(asker,null) where id=first_turn.question_id) <> 1
+    or exists(select 1 from prompt_feed(worker,null) where device_id=asker)
+    then raise exception 'older pending prompt missing or leaked'; end if;
+  update questions set status='assigned',assigned_device_id=worker,assigned_at=now(),deadline=now()+interval '1 minute'
+    where id=first_turn.question_id;
+  insert into worker_sessions(device_id,current_question_id) values(worker,first_turn.question_id);
+  begin
+    perform send_prompt(asker,first_turn.room_id,'during work','voice',1,'{}',null,null);
+    raise exception 'assigned follow-up accepted';
+  exception when raise_exception then if sqlerrm <> 'ROOM_PENDING' then raise; end if; end;
+  perform submit_answer(worker,first_turn.question_id,'answered');
+  select * into follow_up from send_prompt(asker,first_turn.room_id,'after answer','any',4,
+    array[first_turn.question_id],null,null);
+  if follow_up.new_credits <> 8 or follow_up.room_id <> first_turn.room_id
+    or (select count(*) from questions where room_id=first_turn.room_id and status in ('queued','assigned')) <> 1
+    or not exists(select from questions where id=follow_up.question_id and context_qids=array[first_turn.question_id])
+    then raise exception 'answer did not unlock the next turn'; end if;
+  update questions set created_at=now()-interval '2 days' where id=follow_up.question_id;
+  perform cancel_prompt(asker,follow_up.question_id,'queued',null);
+  if not exists(select 1 from prompt_feed(asker,null) where id=follow_up.question_id and status='cancelled')
+    then raise exception 'cancellation not refreshed for other devices'; end if;
+  raise sqlstate 'ZQA03';
+exception when sqlstate 'ZQA03' then null;
+end;
+$one_turn$;

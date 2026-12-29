@@ -183,6 +183,7 @@ export interface AppState {
   };
   questions: QuestionRecord[];
   moreQuestions?: boolean;
+  feedCursor?: string;
   archive?: { cursor?: string; more: boolean };
   room_id: string | null;
   queue: {

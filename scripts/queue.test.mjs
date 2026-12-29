@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendHistory, assignmentDeadline, isWaiting, keepArchive } from "../lib/queue.ts";
+import { appendHistory, assignmentDeadline, firstPromptPage, isWaiting, keepArchive } from "../lib/queue.ts";
 import { mediaMode, preferenceText, promptCaption, promptLabel } from "../lib/messages.ts";
 
 const queued = { id: "old", status: "queued", created_at: "2025-01-01T00:00:00Z",
@@ -37,6 +37,29 @@ test("a reply to an archived prompt replaces the old row and cannot cross an ide
   assert.equal(keepArchive(archive,{...next,device:{id:"different"}}).questions.length,1);
   assert.equal(keepArchive(archive,{...next,device:{id:"owner",restricted:true}}).questions.length,1);
   assert.equal(keepArchive(archive,{...next,moreQuestions:false}).questions.length,1);
+});
+
+test("older live questions stay actionable without skipping history or duplicating pages", () => {
+  const recent = Array.from({ length: 60 }, (_, i) => ({ id: String(i), status: "answered" }));
+  const archived = { id: "60", status: "expired" };
+  const second = { ...queued, id: "older", status: "assigned" };
+  const page = firstPromptPage([...recent, archived, queued, second]);
+  assert.equal(page.moreQuestions, true);
+  assert.equal(page.feedCursor, "59");
+  assert.deepEqual(page.olderPending, [queued, second]);
+  assert.deepEqual(firstPromptPage([...recent, queued]).olderPending, [queued]);
+  assert.equal(firstPromptPage(recent).moreQuestions, false);
+  const base = { device: { id: "owner" }, ...page, questions: [...page.recent, ...page.olderPending] };
+  const located = appendHistory(base, [second]);
+  assert.equal(located.archive.cursor, "59");
+  const loaded = appendHistory(located, [archived, queued, second], false);
+  assert.equal(loaded.questions.length, 63);
+  assert.equal(loaded.archive.more, false);
+  const cancelled = { ...queued, status: "cancelled", cancelled_at: "2026-01-01T00:00:00Z" };
+  const fresh = keepArchive(loaded, { ...base, questions: [cancelled, ...recent] });
+  assert(!fresh.questions.some(isWaiting), "cached rows cannot resurrect a finished question");
+  assert.equal(fresh.questions.filter(q => q.id === queued.id).length, 1);
+  assert(fresh.questions.includes(archived));
 });
 test("the attachment and preference can differ or be omitted", () => {
   const voice = { audioDataUrl: "voice" };

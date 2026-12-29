@@ -19,7 +19,7 @@ export function useChatArchive(state: AppState | null, act: Act, setSnapshot: Di
   }
 
   async function load() {
-    const cursor = state?.archive?.cursor ?? state?.questions.at(-1)?.id;
+    const cursor = state?.archive?.cursor ?? state?.feedCursor ?? state?.questions.at(-1)?.id;
     if (!cursor || !device || busy || !more || cursor.startsWith("sending:")) return;
     setBusy(true);
     try {

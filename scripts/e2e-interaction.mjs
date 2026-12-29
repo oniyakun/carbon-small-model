@@ -152,6 +152,8 @@ async function chat() {
   const retry = await next("ask");
   await expect(page.locator(".user-bubble")).toHaveCount(1);
   await page.locator(".user-bubble").evaluate((el) => el.dataset.sent = "true");
+  await input.fill("追问");
+  await expect(button("发送问题")).toBeDisabled();
   const q = { ...question, room_id: "r2", id: "q2", text: retry.payload.text,
     thinking_level: 5, status: "queued", answer: null, created_at: new Date().toISOString() };
   state.questions.unshift(q);
@@ -160,10 +162,47 @@ async function chat() {
   await expect(page.locator(".chat-wait-card")).toBeVisible();
   await expect(page.locator(".user-bubble")).toHaveAttribute("data-sent", "true");
   await expect(page.locator(".user-bubble")).toHaveCount(1);
-  await input.fill("追问");
+  await expect(input).toHaveValue("追问");
+  await expect(input).toBeEditable();
+  await expect(button("发送问题")).toBeDisabled();
+  await expect(page.locator(".composer-disclaimer")).toContainText("收到回答或取消后再发送");
+  await input.press("Enter");
+  await expect(input).toHaveValue("追问");
+  await expect(page.locator(".user-bubble")).toHaveCount(1);
+  await expect(page.locator(".credit-pill")).toContainText("119");
+  await button("新对话").click();
+  await input.fill("独立的话题");
+  await button("发送问题").click();
+  const separate = await next("ask");
+  assert.equal(separate.payload.text, "独立的话题");
+  assert.equal(separate.payload.roomId, null);
+  separate.fail();
+  await expect(input).toHaveValue("独立的话题");
+  await page.locator(".sidebar-room").filter({hasText:"旧对话"}).click();
+  await input.fill("另一段对话的追问");
+  await input.press("Enter");
+  const independent = await next("ask");
+  assert.equal(independent.payload.roomId, "r1");
+  independent.fail();
+  await expect(input).toHaveValue("另一段对话的追问");
+  await page.locator(".sidebar-room").filter({hasText:q.text}).click();
+  await expect(input).toHaveValue("追问");
+  await expect(button("发送问题")).toBeDisabled();
+  Object.assign(q, {status:"assigned",assigned_at:timestamp,deadline:new Date(Date.now()+60000).toISOString()});
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page.locator(".thought-label")).toContainText("正在认真回答");
+  await input.press("Enter");
+  await expect(button("发送问题")).toBeDisabled();
+  await expect(input).toHaveValue("追问");
+  Object.assign(q, {status:"answered",answer:{...question.answer,id:"a2",text:"第一题的回答"}});
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page.locator(".answer-text")).toContainText("第一题的回答");
+  await expect(button("发送问题")).toBeEnabled();
+  await expect(input).toHaveValue("追问");
   await input.press("Enter");
   const follow = await next("ask");
   assert.equal(follow.payload.roomId, "r2");
+  assert.deepEqual(follow.payload.context, ["q2"]);
   await button("我来答").click();
   follow.fail();
   await expect(page.locator(".toast-error").first()).toBeVisible();
@@ -200,7 +239,7 @@ async function chat() {
   await expect(page.locator(".credit-pill")).toContainText("119");
   await expect(page.locator(".sec-project-detail")).toHaveCount(0);
   await expect(page.locator(".sec-result-card")).toHaveCount(1);
-  console.log("PASS draft retention, optimistic chat, rapid reactions and independent rollback");
+  console.log("PASS queued/assigned draft lock, independent rooms, reply context, optimistic chat and rollback");
 }
 
 async function desk() {
@@ -435,12 +474,22 @@ async function freeMessages() {
   await expect(button("取消回答")).toBeVisible();
   await expect(page.getByText("排队中",{exact:false})).toHaveCount(0);
   await expect(page.locator(".chat-wait-card")).not.toContainText("剩余");
+  await field.fill("这次想给你看张图");
+  await imageFile(page,button);
+  await expect(page.locator(".attachment-preview img")).toBeVisible();
+  await expect(button("发送问题")).toBeDisabled();
+  await field.press("Enter");
   await button("取消回答").click();
   const cancel=await next("cancel_question");
   assert.equal(cancel.payload.status,"queued");
   await expect(button("取消回答")).toHaveCount(0);
+  await expect(button("发送问题")).toBeDisabled();
+  await field.press("Enter");
   cancel.fail();
   await expect(button("取消回答")).toBeVisible();
+  await expect(button("发送问题")).toBeDisabled();
+  await expect(field).toHaveValue("这次想给你看张图");
+  await expect(page.locator(".attachment-preview img")).toBeVisible();
   await button("取消回答").click();
   const again=await next("cancel_question");
   Object.assign(q,{status:"cancelled",cancelled_at:timestamp,cancel_refund:1});
@@ -449,6 +498,15 @@ async function freeMessages() {
   await expect(page.locator(".chat-expired")).toContainText("已退回 1 算力");
   await expect(page.locator(".credit-pill")).toContainText("120");
   await expect(page.locator(".chat-wait-card")).toHaveCount(0);
+  await expect(button("发送问题")).toBeEnabled();
+  await expect(field).toHaveValue("这次想给你看张图");
+  await expect(page.locator(".attachment-preview img")).toBeVisible();
+  await button("发送问题").click();
+  const photo=await next("ask");
+  assert.equal(photo.payload.roomId,q.room_id);
+  assert.equal(photo.payload.mode,"photo");
+  photo.fail();
+  await expect(page.locator(".attachment-preview img")).toBeVisible();
   await button("重新编辑").click();
   await expect(field).toHaveValue(waiting.payload.text);
   await expect(page.locator(".preference-trigger")).toContainText("想要语音");
@@ -462,19 +520,27 @@ async function cancelAssignedAndReadReply() {
   state.questions=[old];
   await page.reload();
   await page.locator(".sidebar-room").click();
+  const draft = page.getByLabel("输入问题");
+  await draft.fill("准备好的下一条");
+  await expect(button("发送问题")).toBeDisabled();
   await button("取消回答").click();
   await expect(page.getByRole("dialog",{name:"要取消回答吗？"})).toContainText("算力不退回");
   await button("继续等待").click();
   await expect(page.locator(".chat-wait-card")).toBeVisible();
+  await expect(button("发送问题")).toBeDisabled();
   await button("取消回答").click();
   await button("确认取消").click();
   const cancelled=await next("cancel_question");
+  await expect(button("发送问题")).toBeDisabled();
+  await draft.press("Enter");
   assert.equal(cancelled.payload.status,"assigned");
   assert.equal(cancelled.payload.assignedAt,timestamp);
   Object.assign(old,{status:"cancelled",cancelled_at:timestamp,cancel_refund:0});
   cancelled.succeed({refund:0,cancelledAt:timestamp});
   await expect(page.locator(".chat-expired")).toContainText("不退算力");
   await expect(page.locator(".credit-pill")).toContainText("120");
+  await expect(button("发送问题")).toBeEnabled();
+  await expect(draft).toHaveValue("准备好的下一条");
 
   // A notification may point to an answer outside the initial page of the feed.
   state.notifications=[{ id:"answer-notice",kind:"answer",title:"你的问题有回答了",body:"打开看看",read_at:null,

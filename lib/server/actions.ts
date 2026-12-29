@@ -35,8 +35,15 @@ function errorText(error: unknown) {
   return String(error);
 }
 
+function roomPending() {
+  return new ActionError("上一条还在等回答。收到回答或取消后，就能发送下一条。", 409, "ROOM_PENDING");
+}
+
 function translateDbError(error: unknown): never {
   const message = errorText(error);
+  if (message.includes("ROOM_PENDING") || message.includes("questions_one_pending_per_room")) {
+    throw roomPending();
+  }
   if (message.includes("MEDIA_QUOTA")) throw new ActionError("今日项目图片与语音额度已用完", 402);
   if (message.includes("COMPLAINT_LIMIT")) throw new ActionError("24 小时内最多提交 5 条投诉与反馈", 429);
   if (message.includes("APPEAL_EXISTS")) throw new ActionError("这条举报已经申诉过了", 409);
@@ -128,14 +135,14 @@ async function messageMedia(
   if (image && voice) throw new ActionError("一次只能添加一张图片或一条语音");
   if (!image && !voice) {
     if (typeof payload.text !== "string" || !payload.text.trim()) throw new ActionError("请输入回答");
-    return { imageUrl: null, audioUrl: null };
+    return { imageUrl: null, audioUrl: null, uploadedPath: null };
   }
   if (device.restricted) throw new ActionError("当前账号仅可发送文字", 403);
   if (!device.adult) throw new ActionError("请先确认已满 18 周岁", 403, "ADULT_REQUIRED");
-  return {
-    imageUrl: image ? await uploadMedia(db, payload.imageDataUrl, folder, "image") : null,
-    audioUrl: voice ? await uploadMedia(db, payload.audioDataUrl, folder, "voice") : null,
-  };
+  const upload = image
+    ? await uploadMedia(db, payload.imageDataUrl, folder, "image")
+    : await uploadMedia(db, payload.audioDataUrl, folder, "voice");
+  return { imageUrl: image ? upload.url : null, audioUrl: voice ? upload.url : null, uploadedPath: upload.path };
 }
 
 async function getProjectForDevice(
@@ -177,9 +184,12 @@ async function handleAsk(
   const newRoom = Boolean(payload.newRoom);
   const roomId = typeof payload.roomId === "string" && payload.roomId ? payload.roomId : null;
   if (roomId && !newRoom) {
-    const { data: room } = await supabase.from("rooms").select("id")
-      .eq("id", roomId).eq("device_id", device.id).maybeSingle().throwOnError();
+    // Check with ownership in one read, before decoding or storing any attachment.
+    const { data: room } = await supabase.from("rooms").select("id,questions(id)")
+      .eq("id", roomId).eq("device_id", device.id)
+      .in("questions.status", ["queued", "assigned"]).maybeSingle().throwOnError();
     if (!room) throw new ActionError("找不到这段对话，请新建对话后再试。", 404);
+    if (room.questions.length) throw roomPending();
   }
   const context = Array.isArray(payload.context)
     ? payload.context.filter((id): id is string => typeof id === "string").slice(-3)
@@ -190,6 +200,7 @@ async function handleAsk(
   if (device.credits < (attachment ? 2 : 1)) throw new ActionError("算力余额不足", 402, "INSUFFICIENT_CREDITS");
   let imageUrl: string | null = null;
   let audioUrl: string | null = null;
+  let uploadedPath: string | null = null;
   if (reuse) {
     if (device.restricted || !device.adult) throw new ActionError("当前账号无法使用附件", 403);
     // Never trust a URL supplied by the browser. Reuse only this user's stored object.
@@ -199,7 +210,7 @@ async function handleAsk(
     imageUrl = original.request_image_url;
     audioUrl = original.request_audio_url;
   } else {
-    ({ imageUrl, audioUrl } = await messageMedia(supabase, payload, "questions", device));
+    ({ imageUrl, audioUrl, uploadedPath } = await messageMedia(supabase, payload, "questions", device));
   }
   const created = await rpcOne<{
     question_id: string;
@@ -215,6 +226,17 @@ async function handleAsk(
     p_context: context,
     p_image: imageUrl,
     p_audio: audioUrl,
+  }).catch((error: unknown) => {
+    // Another tab can win during an upload. Never remove a reused file or
+    // assume a failed network response means the database did not commit.
+    const path = uploadedPath;
+    if (path && error instanceof ActionError && error.status < 500) {
+      after(async () => {
+        const { error: cleanupError } = await supabase.storage.from("media").remove([path]);
+        if (cleanupError) console.warn("Could not remove rejected question attachment");
+      });
+    }
+    throw error;
   });
 
   after(() => broadcastRefresh([device.id], true));
@@ -1247,7 +1269,7 @@ async function handleCreateShare(
     .maybeSingle();
   if (!question || !answer) throw new ActionError("分享内容不存在", 404);
   const imageUrl = payload.imageDataUrl == null ? null
-    : await uploadMedia(supabase, payload.imageDataUrl, "shares", "image");
+    : (await uploadMedia(supabase, payload.imageDataUrl, "shares", "image")).url;
   const { data: worker } = await supabase
     .from("devices")
     .select("model_color")

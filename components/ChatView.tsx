@@ -19,6 +19,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -438,6 +439,8 @@ export function ChatView({
   const [revealOpen, setRevealOpen] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<QuestionRecord | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const submitLock = useRef(false);
+  const composerHintId = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const targetRef = useRef<HTMLDivElement>(null);
@@ -452,6 +455,12 @@ export function ChatView({
     new Set(visibleQuestions.filter((q) => q.answer).map((q) => q.id)));
   const modeConfig = MODES[mode];
   const hasTurns = visibleQuestions.length > 0;
+  const cancelling = (id: string) => pending.some(c =>
+    c.action === "cancel_question" && c.payload.questionId === id);
+  // Optimistic cancellation hides the wait card before the server confirms it.
+  const waiting = visibleQuestions.some(q => isWaiting(q) || cancelling(q.id));
+  const canSend = hasContent && !sending && !waiting;
+  const waitingHint = "可以先写好下一条，收到回答或取消后再发送";
 
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
@@ -493,19 +502,20 @@ export function ChatView({
   }, [text]);
 
   function submitQuestion() {
-    if (sending || !hasContent) return;
+    if (!canSend || submitLock.current) return;
     if (state.device.credits < modeConfig.cost) {
       setRevealOpen(true);
       return;
     }
     followEnd.current = true;
     const context = visibleQuestions.filter((q) => q.answer).slice(-3).map((q) => q.id);
-    void session.send(act, context);
+    submitLock.current = true;
+    void session.send(act, context).finally(() => { submitLock.current = false; });
     textareaRef.current?.focus({ preventScroll: true });
   }
 
   async function cancel(question: QuestionRecord) {
-    if (!isWaiting(question) || pending.some(c => c.action === "cancel_question" && c.payload.questionId === question.id)) return;
+    if (!isWaiting(question) || cancelling(question.id)) return;
     setCancelTarget(null);
     try {
       const receipt = await act("cancel_question", {
@@ -578,7 +588,7 @@ export function ChatView({
                   onShare={handleShare}
                   onCopy={handleCopy}
                 />
-                {pending.some(c => c.action === "cancel_question" && c.payload.questionId === question.id) ? (
+                {cancelling(question.id) ? (
                   <span className="sending-line" role="status">正在取消…</span>
                 ) : question.id.startsWith("sending:") ? (
                   <span className="sending-line" role="status">正在发送…</span>
@@ -643,15 +653,16 @@ export function ChatView({
             value={text}
             maxLength={200}
             rows={1}
-            placeholder={file ? "补充一句话（选填）" : hasTurns ? "继续提问" : "问问另一位碳基小模型"}
+            placeholder={file ? "补充一句话（选填）" : waiting ? "先写下一个问题…" : hasTurns ? "继续提问" : "问问另一位碳基小模型"}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && !window.matchMedia("(pointer: coarse)").matches) {
                 event.preventDefault();
-                if (hasContent && !event.repeat) void submitQuestion();
+                if (!event.repeat) submitQuestion();
               }
             }}
             aria-label="输入问题"
+            aria-describedby={waiting ? composerHintId : undefined}
           />
           <div className="composer-tools">
             <MediaButtons device={state.device} act={act} notify={notify} setFile={file => edit({ file })} />
@@ -663,12 +674,12 @@ export function ChatView({
             {text.length >= 160 && <span className="composer-count">{text.length}/200</span>}
             <button className="icon-btn random-question" onClick={randomPrompt}
               aria-label="随机来一题" title="随机来一题"><Dices size={19} /></button>
-            <motion.button className="send-btn" disabled={sending || !hasContent} onClick={() => void submitQuestion()}
+            <motion.button className="send-btn" disabled={!canSend} onClick={submitQuestion}
               whileTap={reduce ? undefined : { scale: .91 }} transition={SPRING.snappy}
-              aria-label="发送问题" title={`发送问题，消耗 ${modeConfig.cost} 算力`}>
+              aria-label="发送问题" title={waiting ? waitingHint : `发送问题，消耗 ${modeConfig.cost} 算力`}>
               {sending ? <Loader2 size={18} className="spin" /> : (
-                <motion.span key={hasContent ? "ready" : "empty"}
-                  initial={reduce || !hasContent ? false : { y: 5, opacity: 0 }}
+                <motion.span key={canSend ? "ready" : "empty"}
+                  initial={reduce || !canSend ? false : { y: 5, opacity: 0 }}
                   animate={{ y: 0, opacity: 1 }} transition={SPRING.snappy}>
                   <ArrowUp size={21} />
                 </motion.span>
@@ -692,8 +703,8 @@ export function ChatView({
           </div>
         )}
       </div>
-      <p className="composer-disclaimer">
-        {hasTurns ? "碳基小模型也可能犯错误，请仔细检查回答" : PRODUCT_TAGLINE}
+      <p id={composerHintId} className="composer-disclaimer" aria-live="polite">
+        {waiting ? waitingHint : hasTurns ? "碳基小模型也可能犯错误，请仔细检查回答" : PRODUCT_TAGLINE}
       </p>
 
       {reportTarget && <ReportDialog {...reportTarget} onClose={() => setReportTarget(null)} act={act} notify={notify} />}
