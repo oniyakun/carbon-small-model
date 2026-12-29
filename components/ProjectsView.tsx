@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import {
-  ArrowLeft, ArrowUp, ChevronRight, Clock3, FolderOpen, RefreshCw, Star, ThumbsDown, ThumbsUp,
+  ArrowLeft, ArrowUp, ChevronRight, Clock3, Ellipsis, Inbox, RefreshCw, Star, ThumbsDown, ThumbsUp,
 } from "lucide-react";
 import { PRICES, REPORT_REASONS } from "@/lib/config";
 import { applyProjectEdit, type ProjectEdit } from "@/lib/optimistic";
-import type { ProjectDetail, ProjectMessage, ProjectThread, ReplyPreference } from "@/lib/types";
+import type { ProjectDetail, ProjectMessage, ProjectThread, QuestionRecord, ReplyPreference } from "@/lib/types";
 import { ago, formatDate } from "@/lib/utils";
 import { AnswerImage } from "./AnswerTools";
 import { AttachmentPreview, LockedMessage, MediaButtons, PreferencePicker, PromptMedia } from "./MessageTools";
 import { mediaMode, preferenceText, promptCaption, promptLabel, type Attachment } from "@/lib/messages";
 import { Choice } from "./Motion";
+import { WorkerTranscript } from "./MyAnswersView";
 import { Modal } from "./Ui";
+import { AnchoredPanel } from "./AnchoredPanel";
 import { ConfirmDialog, EmptyState, Loading, PageIntro, usePageAction, type PageProps } from "./SecondaryUi";
 
 type UnsentRequest = { text: string; mode: ReplyPreference; file?: Attachment };
@@ -46,52 +48,187 @@ interface ProjectsProps extends PageProps {
 
 export function ProjectsView({ role, selected, onSelect, refresh, ...props }: ProjectsProps) {
   const [refreshing, setRefreshing] = useState(false);
-  const projects = props.state.projects.filter((item) => item.role === role);
-  const asking = role === "owner";
-
-  if (selected) return <ProjectConversation key={selected} {...props} id={selected} onBack={() => onSelect(null)} />;
+  const projects = props.state.projects.filter(item => item.role === role);
+  const onBack = () => onSelect(null);
+  if (selected?.startsWith("direct:")) {
+    return <CommissionChat key={selected} {...props} id={selected} onBack={onBack} />;
+  }
+  if (selected) return <ProjectConversation key={selected} {...props} id={selected} onBack={onBack} />;
 
   return (
     <section className="view-page sec-page">
-      <PageIntro title={asking ? "我发起的项目" : "收到的委托"} description={asking ? "和聊得来的碳基小模型接着聊，对方不在也能留言。" : "有人想接着听你聊。就算下班了，也可以慢慢回。"}
-        actions={<button type="button" className="ghost-btn small" disabled={refreshing}
+      <PageIntro title="收到的委托" description="这里的消息只发给你。下班后也可以慢慢回。"
+        actions={<button type="button" className="icon-btn" aria-label="刷新委托" title="刷新委托" disabled={refreshing}
           onClick={() => {
             setRefreshing(true);
             void refresh().finally(() => setRefreshing(false));
           }}>
-          <RefreshCw size={15} className={refreshing ? "sec-spin" : ""} /> 刷新
+          <RefreshCw size={16} className={refreshing ? "sec-spin" : ""} />
         </button>}
       />
-      {!projects.length ? <EmptyState icon={<FolderOpen size={25} />}
-        title={asking ? "还没发起过项目" : "暂时没有新委托"}
-        text={asking ? `在喜欢的回答下点「更多操作」，花 ${PRICES.createProject} 算力建立长期项目。`
-          : "有人把你的回答加入长期项目后，就能在这里接着聊。"} />
+      {!projects.length ? <EmptyState icon={<Inbox size={24} />} title="暂时没有新委托"
+        text="有人点名找你聊天时，消息就会出现在这里。" />
         : <div className="sec-stack">
-              {projects.map((project) => (
-                <button type="button" key={project.id} className="sec-result-card"
-                  disabled={project.id.startsWith("creating:")} onClick={() => onSelect(project.id)}>
-                  <FolderOpen size={18} />
-                  <span>
-                    <strong>{project.title}</strong>
-                    <small>{project.partner_name} · {ago(project.updated_at)}
-                      {project.status === "blocked" ? " · 已停止响应" : project.pending_count > 0 ? ` · ${project.pending_count} 条待回复` : ""}
-                    </small>
-                    <span className="sec-excerpt">{project.last_text}</span>
-                  </span>
-                  {project.unread > 0 && <em className="sec-unread">{project.unread} 条未读</em>}
-                  <ChevronRight size={17} />
-                </button>
-              ))}
-          </div>}
+          {projects.map(chat => (
+            <button type="button" key={chat.id} className="sec-result-card" onClick={() => onSelect(chat.id)}>
+              <span>
+                <strong>{chat.title}</strong>
+                <small>{chat.partner_name} · {ago(chat.updated_at)}
+                  {chat.status === "blocked" ? " · 已停止响应" : chat.pending_count ? " · 等你回复" : " · 已回复"}
+                </small>
+                {!chat.direct && <span className="sec-excerpt">{chat.last_text}</span>}
+              </span>
+              {(chat.pending_count > 0 || chat.unread > 0) && chat.status === "active" &&
+                <span className="room-unread-dot" role="img" aria-label="有新委托" />}
+              <ChevronRight size={17} />
+            </button>
+          ))}
+        </div>}
     </section>
   );
 }
 
-function ProjectConversation({ state, act, notify, id, onBack, store }: PageProps & {
-  store: DraftStore;
-  id: string;
-  onBack: () => void;
-}) {
+type ConversationProps = PageProps & { store: DraftStore; id: string; onBack: () => void };
+
+function CommissionChat({ state, act, notify, id, onBack, store }: ConversationProps) {
+  const roomId = id.slice("direct:".length);
+  const summary = state.projects.find(item => item.id === id);
+  const version = summary ? summary.updated_at + ':' + summary.pending_count : null;
+  const markedRead = useRef<string | null>(null);
+  const [turns, setTurns] = useState<QuestionRecord[] | null>(null);
+  const [error, setError] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [report, setReport] = useState<{ reason: string; block: boolean } | null>(null);
+  const { busy, run } = usePageAction({ act, notify });
+  const { drafts, setDrafts, files, setFiles } = store;
+  const list = useRef<HTMLDivElement>(null);
+  const request = turns?.find(q => q.requested_worker_id === state.device.id && q.status === "queued" && !q.answer);
+  const key = request?.id ?? "";
+  const text = drafts[key] ?? "";
+  const file = files[key];
+  const setFile = (value?: Attachment) => setFiles(current => ({ ...current, [key]: value }));
+  const notice = state.notifications.find(n => n.kind === "commission" && n.data?.roomId === roomId && !n.read_at);
+
+  useEffect(() => {
+    if (busy || !version) return;
+    let stale = false;
+    queueMicrotask(() => {
+      if (stale) return;
+      void act("commission_get", { roomId }).then(data => {
+        if (!stale) {
+          setTurns(data as QuestionRecord[]);
+          setError(false);
+        }
+      }).catch(() => { if (!stale) setError(true); });
+    });
+    return () => { stale = true; };
+  }, [act, roomId, revision, busy, version]);
+
+  useEffect(() => {
+    if (turns && notice?.id && markedRead.current !== notice.id && turns.some(q => q.id === notice.data.questionId)) {
+      markedRead.current = notice.id;
+      void act("notif_read", { id: notice.id }).catch(() => undefined);
+    }
+  }, [act, turns, notice]);
+
+  useEffect(() => {
+    if (list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [turns, busy]);
+
+  async function reply() {
+    if (busy || !key || (!text.trim() && !file)) return;
+    const result = await run<{ answer_id: string }>("commission_answer", {
+      ...file, questionId: key, projectId: id, text: text.trim(),
+    });
+    if (result) {
+      // Keep the sent reply visible until the authoritative transcript arrives.
+      const now = new Date().toISOString();
+      setTurns(current => current?.map(turn => turn.id !== key ? turn : {
+        ...turn, status: "answered", answered_at: now,
+        answer: {
+          id: result.answer_id, question_id: key, worker_device_id: state.device.id,
+          worker_name: state.device.display_name, worker_color: state.device.model_color,
+          worker_level: state.device.model_level, created_at: now, text: text.trim(),
+          image_url: file?.imageDataUrl ?? null, audio_url: file?.audioDataUrl ?? null,
+          speech_text: null, voice_effect: 0, duration_secs: file?.durationSecs ?? null,
+          draw_ms: file?.drawMs ?? null, blur: false, is_demo: false, super_count: 0,
+          up_count: 0, down_count: 0, my_rating: null, my_super_count: 0,
+        },
+      }) ?? null);
+      setDrafts(current => ({ ...current, [key]: "" }));
+      setFile();
+      notify("已送出回答");
+    }
+  }
+
+  return <section className="view-page sec-page sec-project-detail">
+    <div className="sec-detail-top">
+      <button type="button" className="icon-btn" disabled={!!busy} onClick={onBack} aria-label="返回委托列表">
+        <ArrowLeft size={19} />
+      </button>
+      <div className="sec-partner"><h1>{summary?.partner_name ?? "收到的委托"}</h1></div>
+      {request && summary && <button type="button" className="ghost-btn small" disabled={!!busy}
+        onClick={() => setReport({ reason: REPORT_REASONS.question[0], block: false })}>举报问题</button>}
+    </div>
+    <div className="sec-chat-panel" ref={list}>
+      {!summary ? <p className="sec-muted-note">这条委托已撤回。</p> :
+        error ? <p role="alert">暂时无法读取委托 <button type="button" className="ghost-btn small"
+          onClick={() => setRevision(value => value + 1)}>重试</button></p> :
+          !turns ? <Loading>正在读取对话…</Loading> :
+            <WorkerTranscript turns={turns} deviceId={state.device.id} replying={key} />}
+      {busy === "commission_answer" && <div className="answer-block" data-mine="true">
+        <div className="answer-meta" role="status">正在送出回答…</div>
+        {text && <p className="answer-text">{text}</p>}
+        {file?.imageDataUrl && <AnswerImage src={file.imageDataUrl} alt="发送中的图片" />}
+        {file?.audioDataUrl && <audio controls src={file.audioDataUrl} />}
+      </div>}
+    </div>
+    {!!summary?.pending_count && request && !error && busy !== "commission_answer" &&
+      <div className="composer-box">
+        <AttachmentPreview file={file} remove={() => setFile()} disabled={!!busy} />
+        <textarea aria-label="委托回复" rows={2} maxLength={2000} placeholder="回复这条委托…" value={text} disabled={!!busy}
+          onChange={event => {
+            const value = event.target.value;
+            setDrafts(current => ({ ...current, [key]: value }));
+          }}
+          onKeyDown={event => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing &&
+              event.nativeEvent.keyCode !== 229 && !window.matchMedia("(pointer: coarse)").matches) {
+              event.preventDefault();
+              if (!event.repeat) void reply();
+            }
+          }} />
+        <div className="composer-tools">
+          <MediaButtons device={state.device} act={act} notify={notify} setFile={setFile} disabled={!!busy} />
+          <span className="composer-spacer" />
+          {text.length > 1800 && <span className="composer-count">{text.length}/2000</span>}
+          <button type="button" className="send-btn" aria-label="发送回复" disabled={!!busy || (!text.trim() && !file)}
+            onClick={() => void reply()}><ArrowUp size={19} /></button>
+        </div>
+      </div>}
+    {report && request && <ConfirmDialog title="举报委托" label="提交举报" busy={!!busy} danger
+      onClose={() => setReport(null)} onConfirm={async () => {
+        if (await run("commission_report", { ...report, questionId: request.id }, "举报已提交")) {
+          setReport(null);
+          if (report.block) onBack();
+        }
+      }}>
+      <div className="field">
+        <label htmlFor="commission-reason">举报原因</label>
+        <select id="commission-reason" className="select" value={report.reason}
+          onChange={e => setReport({ ...report, reason: e.target.value })}>
+          {REPORT_REASONS.question.map(reason => <option key={reason}>{reason}</option>)}
+        </select>
+      </div>
+      <label className="sec-checkbox-row"><input type="checkbox" checked={report.block}
+        onChange={e => setReport({ ...report, block: e.target.checked })} />同时屏蔽这位提问者</label>
+    </ConfirmDialog>}
+  </section>;
+}
+
+function ProjectConversation({ state, act, notify, id, onBack, store }: ConversationProps) {
+  const more = useRef<HTMLButtonElement>(null);
+  const [options, setOptions] = useState(false);
   const [confirmed, setDetail] = useState<ProjectDetail | null>(null);
   const [pending, setPending] = useState<ProjectEdit | null>(null);
   const { drafts, setDrafts, unsent, setUnsent, modes, setModes, files, setFiles } = store;
@@ -116,6 +253,8 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
   const activeThread = threads.find((item) => item.id === selectedThread) ?? threads[0];
   const threadId = activeThread?.id;
   const messages = (detail?.messages ?? []).filter((message) => message.thread_id === threadId);
+  const awaiting = messages.some(m => m.status === "pending");
+  const directAllowed = summary?.can_send !== false;
   const draft = threadId ? drafts[threadId] ?? "" : "";
   const draftMode = threadId ? modes[threadId] ?? "any" : "any";
   const file = threadId ? files[threadId] : undefined;
@@ -174,7 +313,7 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
   }
 
   async function send() {
-    if (busy || (!draft.trim() && !file) || !threadId || !active) return;
+    if (busy || awaiting || !directAllowed || (!draft.trim() && !file) || !threadId || !active) return;
     nearEnd.current = true;
     setDrafts((current) => ({ ...current, [threadId]: "" }));
     setModes((current) => ({ ...current, [threadId]: "any" }));
@@ -213,10 +352,10 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
           )}
           {message.media_locked && <LockedMessage />}
           {message.answer_image_url && <div className="answer-media">
-            <AnswerImage src={message.answer_image_url} alt="项目回答图片" blur={message.is_seed} />
+            <AnswerImage src={message.answer_image_url} alt="委托回答图片" blur={message.is_seed} />
           </div>}
           {message.answer_audio_url && <div className="chat-audio-card">
-            <audio src={message.answer_audio_url} controls preload="metadata" aria-label="项目语音回答" />
+            <audio src={message.answer_audio_url} controls preload="metadata" aria-label="委托语音回答" />
           </div>}
           {pending?.action === "project_answer" && pending.payload.messageId === message.id
             ? <span className="sec-field-hint">正在送出回答…</span>
@@ -260,7 +399,7 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
       <div className="sec-answer-box">
           <AttachmentPreview file={replyFile} remove={() => setFile(message.id)} disabled={!!busy} />
           <textarea className="textarea" maxLength={2000} value={text} rows={3}
-            aria-label="项目回复" placeholder="回复这条委托…" disabled={!!busy}
+            aria-label="委托回复" placeholder="回复这条委托…" disabled={!!busy}
             onChange={(event) => {
               const value = event.target.value;
               setDrafts((current) => ({ ...current, [message.id]: value }));
@@ -284,41 +423,43 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
   return (
     <section className="view-page sec-page sec-project-detail">
       <div className="sec-detail-top">
-        <button type="button" className="icon-btn" disabled={!!busy} onClick={onBack} aria-label={isOwner ? "返回项目列表" : "返回委托列表"}>
+        <button type="button" className="icon-btn" disabled={!!busy} onClick={onBack} aria-label={isOwner ? "返回最近对话" : "返回委托列表"}>
           <ArrowLeft size={19} />
         </button>
         <div className="sec-partner">
-          <h1 title={project?.title}>{project?.title || "长期项目"}</h1>
+          <h1 title={project?.title}>{project?.title || "以前的对话"}</h1>
           <p>{project?.partner_name}</p>
         </div>
-        {detail && project?.status !== "deleted" && <div className="sec-detail-actions">
-          {active && <button type="button" className="ghost-btn small" disabled={!!busy}
-            onClick={() => setDialog("block")}>停止响应</button>}
-          <button type="button" className="ghost-btn small danger-text" disabled={!!busy}
-            onClick={() => setDialog("delete")}>删除</button>
-        </div>}
+        {detail && project?.status !== "deleted" && <>
+          <button type="button" ref={more} aria-label="对话选项" aria-expanded={options}
+            disabled={!!busy} className="icon-btn" onClick={() => setOptions(value => !value)}><Ellipsis size={18} /></button>
+          {options && <AnchoredPanel anchor={more} label="对话选项" close={() => setOptions(false)} align="end">
+            {active && <button type="button" onClick={() => { setOptions(false); setDialog("block"); }}>停止响应</button>}
+            <button type="button" className="danger-text" onClick={() => { setOptions(false); setDialog("delete"); }}>删除对话</button>
+          </AnchoredPanel>}
+        </>}
       </div>
 
       {detail && <div className="sec-thread-strip">
-        <div className="sec-thread-tabs" ref={tabs} role="group" aria-label="项目对话">
-          {threads.map((item) => <Choice group="项目对话" key={item.id} type="button" title={item.title} disabled={!!busy}
+        <div className="sec-thread-tabs" ref={tabs} role="group" aria-label="话题">
+          {threads.map((item) => <Choice group="话题" key={item.id} type="button" title={item.title} disabled={!!busy}
             aria-pressed={item.id === threadId} onClick={() => setThread(item.id)}>
             {item.title}
           </Choice>)}
         </div>
-        {isOwner && active && <button type="button" className="ghost-btn small" disabled={!!busy}
-          onClick={() => setDialog("new")}>新建对话</button>}
+        {isOwner && active && directAllowed && <button type="button" className="ghost-btn small" disabled={!!busy}
+          onClick={() => setDialog("new")}>另开话题</button>}
       </div>}
 
       {error && <p role="alert" className="sec-muted-note">
-        项目读取失败 <button type="button" className="ghost-btn small" onClick={reload}>重试</button>
+        对话读取失败 <button type="button" className="ghost-btn small" onClick={reload}>重试</button>
       </p>}
       <div className="sec-chat-panel" ref={list} onScroll={(event) => {
         const el = event.currentTarget;
         nearEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
       }}>
-        {!detail ? (!error && <Loading>{id.startsWith("creating:") ? "正在把这段问答放进项目…" : "正在读取项目…"}</Loading>)
-          : !messages.length ? <EmptyState icon={<FolderOpen size={24} />} title="还没有消息"
+        {!detail ? (!error && <Loading>正在读取对话…</Loading>)
+          : !messages.length ? <EmptyState icon={<Inbox size={24} />} title="还没有消息"
             text={isOwner ? "在下方输入你的第一条委托。" : "对方发起委托后，你就可以在这里回复。"} />
           : messages.map((message) => {
             const posting = pending?.action === "project_answer" && pending.payload.messageId === message.id;
@@ -348,7 +489,7 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
           }}>恢复未发送的草稿</button>}
           <AttachmentPreview file={file} remove={() => setFile(threadId)} />
           <div className="sec-composer-row">
-            <textarea value={draft} rows={2} maxLength={200} readOnly={threadId === "creating"} aria-label="项目请求"
+            <textarea value={draft} rows={2} maxLength={200} readOnly={threadId === "creating"} aria-label="委托"
               onChange={(event) => {
                 const value = event.target.value;
                 setDrafts((current) => ({ ...current, [threadId]: value }));
@@ -360,9 +501,9 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
                   if (!event.repeat) void send();
                 }
               }}
-              placeholder={file ? "补充一句话（选填）" : "继续提问…"} />
-            <button type="button" className="send-btn" disabled={(!draft.trim() && !file) || !!busy}
-              onClick={() => void send()} aria-label="发送项目请求">
+              placeholder={!directAllowed ? "对方暂停接收委托" : awaiting ? "收到回复或取消后再发送" : file ? "补充一句话（选填）" : "继续提问…"} />
+            <button type="button" className="send-btn" disabled={(!draft.trim() && !file) || !!busy || awaiting || !directAllowed}
+              onClick={() => void send()} aria-label="发送委托">
               <ArrowUp size={19} />
             </button>
           </div>
@@ -376,7 +517,7 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
             <span>{draft.length}/200</span>
           </div>
         </div>
-      ) : project && !active ? <p className="sec-muted-note">项目已结束，仅可查看历史记录。</p> : null}
+      ) : project && !active ? <p className="sec-muted-note">对话已结束，仅可查看历史记录。</p> : null}
 
       {dialog === "new" && <Modal open title="新建对话" dismissible={!busy} onClose={() => setDialog(null)}>
         <p>新建对话需 {PRICES.newProjectThread} 算力，当前余额 {state.device.credits} 算力。</p>
@@ -394,8 +535,8 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
       </Modal>}
 
       {(dialog === "block" || dialog === "delete") && <ConfirmDialog
-        title={dialog === "block" ? "停止项目响应？" : "删除项目？"}
-        label={dialog === "block" ? "停止响应" : "删除项目"}
+        title={dialog === "block" ? "停止接收消息？" : "删除对话？"}
+        label={dialog === "block" ? "停止响应" : "删除对话"}
         busy={!!busy} danger onClose={() => setDialog(null)}
         onConfirm={async () => {
           const action = dialog === "block" ? "project_block" : "project_delete";
@@ -403,10 +544,10 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
           if (action === "project_delete") onBack();
           await change(action, {});
         }}>
-        <p>{dialog === "block" ? "停止后，双方只能查看历史记录，无法继续发送消息。" : "项目将从双方的列表中移除，删除后无法恢复。"}</p>
+        <p>{dialog === "block" ? "停止后，双方只能查看历史记录，无法继续发送消息。" : "这段对话将从双方的列表中移除，删除后无法恢复。"}</p>
       </ConfirmDialog>}
 
-      {report && <ConfirmDialog title={isOwner ? "举报项目回复" : "举报项目问题"}
+      {report && <ConfirmDialog title={isOwner ? "举报委托回复" : "举报委托问题"}
         label="提交举报" busy={!!busy} danger onClose={() => setReport(null)}
         onConfirm={async () => {
           setReport(null);
@@ -421,7 +562,7 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
         </div>
         <label className="sec-checkbox-row">
           <input type="checkbox" disabled={!!busy} checked={report.block} onChange={(event) => setReport({ ...report, block: event.target.checked })} />
-          同时停止本项目的响应
+          同时停止接收对方的消息
         </label>
       </ConfirmDialog>}
     </section>

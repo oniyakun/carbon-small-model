@@ -11,7 +11,7 @@ type Notify = (message: string, type?: "ok" | "error") => void;
 
 function actionCost(action: string, p: Payload, state: AppState) {
   switch (action) {
-    case "ask": return MODES[p.mode as Mode].cost;
+    case "ask": return p.recipient ? 0 : MODES[p.mode as Mode].cost;
     case "answer": return Number(p.voiceEffect) > 0 ? PRICES.voiceEffect : 0;
     case "super":
     case "project_super": return PRICES.superLike;
@@ -19,12 +19,7 @@ function actionCost(action: string, p: Payload, state: AppState) {
     case "set_name": return state.device.display_name && state.device.display_name !== p.name ? PRICES.rename : 0;
     case "upgrade_model": return MODEL_COLORS[state.device.model_level + 1]?.price ?? 0;
     case "project_new_thread": return PRICES.newProjectThread;
-    case "create_project": {
-      const answer = state.questions.find((q) => q.id === p.questionId)?.answer;
-      const existing = state.projects.some((item) => item.role === "owner" &&
-        item.status === "active" && item.partner_id === answer?.worker_device_id);
-      return existing ? 0 : PRICES.createProject;
-    }
+    case "add_favorite_model": return PRICES.favoriteModel;
     default: return 0;
   }
 }
@@ -71,7 +66,7 @@ export function useActions({
     if (!current) throw new Error("正在连接，请稍后再试");
     const { localId, ...payload } = input;
     const read = action === "ranking" || action === "project_get" || action === "create_share" ||
-      action === "older_questions" || action === "answer_room";
+      action === "older_questions" || action === "answer_room" || action === "commission_get";
     const key = mutationKey(action, input);
     const prev = lanes.current.get(key);
     const identity = ["login_code", "logout_code", "erase_all"].includes(action);
@@ -83,7 +78,7 @@ export function useActions({
       action,
       id: typeof localId === "string" ? localId : String(revisionRef.current),
       at: new Date().toISOString(),
-      payload: action === "answer" || action === "project_answer"
+      payload: action === "answer" || action === "project_answer" || action === "commission_answer"
         ? { questionId: payload.questionId, projectId: payload.projectId, text: payload.text }
         : identity || read ? {} : payload,
       cost: actionCost(action, payload, current),
@@ -106,7 +101,7 @@ export function useActions({
     if (!read) lanes.current.set(key, request);
     try {
       const receipt = await request;
-      if (action === "create_project" && !receipt?.project_id) throw new Error("没有收到项目编号，请刷新确认。");
+      if (action === "add_favorite_model" && !receipt?.model?.id) throw new Error("添加未确认，请刷新后查看。");
       if (action === "ask" && (!receipt?.questionId || !receipt?.roomId)) {
         throw new Error("没收到问题编号，请确认发送状态。");
       }

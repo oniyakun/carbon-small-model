@@ -82,7 +82,7 @@ export const MODEL_COLORS = [
 export const PRICES = {
   superLike: 1,
   voiceEffect: 5,
-  createProject: 10,
+  favoriteModel: 10,
   newProjectThread: 30,
   rename: 50,
   dailyBoost: 10,
@@ -189,7 +189,7 @@ export const NAV_LABELS = {
   ask: "新对话",
   ans: "我的工位",
   history: "我的回答",
-  projects: "长期项目",
+  projects: "以前的对话",
   ranking: "模型榜单",
   notifications: "通知",
   search: "搜索",

@@ -14,6 +14,39 @@ const original = {
   projects: [{ id: "p", pending_count: 0, status: "active", unread: 1 }],
 };
 
+test("favoriting changes the list and balance once, without copying a conversation", () => {
+  const model = { id: "worker", name: "小橘", color: 0, available: true };
+  const state = { ...original, favorites: [], questions: [{id:"q", answer: {
+    id:"a",worker_device_id:"worker",worker_name:"小橘",worker_color:0,
+  }}] };
+  const add = change("add_favorite_model", { workerId: "worker", answerId: "a" }, 10);
+  const next = applyChange(state, add);
+  assert.deepEqual(next.favorites, [model]);
+  assert.equal(next.device.credits, 140);
+  assert.equal(next.questions, state.questions);
+  assert.equal(next.projects, state.projects);
+  assert.equal(applyChange(next, add), next);
+  assert.deepEqual(applyChange(state, add, {model}), next);
+  assert.equal(state.device.credits, 150);
+  assert.equal(state.favorites.length, 0);
+});
+
+test("direct media counts once against the attachment limit and never touches a concurrent desk job", () => {
+  const start = { ...original, device:{ ...original.device, daily_date:at.slice(0,10), daily_multimodal_used:4 },
+    worker:{ ...original.worker, current_question:{id:"job"} } };
+  const ask = change("ask",{ text:"hello", recipient:"worker", mode:"voice",roomId:"r",level:1 });
+  const waiting = applyChange(start, ask);
+  assert.equal(waiting.questions[0].requested_worker_id, "worker");
+  assert.equal(waiting.questions[0].room_id, "r");
+  assert.equal(waiting.device.credits, start.device.credits);
+  assert.equal(waiting.device.daily_multimodal_used, 5);
+  const handIn = change("commission_answer",{ projectId:"p", questionId:"dm" });
+  const sent = applyChange(start,handIn,{ gained:1 });
+  assert.equal(sent.device.credits,151);
+  assert.equal(sent.worker.current_question.id,"job");
+  assert.equal(sent.device.stats_answered,3);
+});
+
 test("each pending change can be dropped independently, including its credit delta", () => {
   const first = change("super", { answerId: "a" }, 1);
   const second = change("set_accept_dm", { value: true });

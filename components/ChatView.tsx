@@ -8,7 +8,6 @@ import {
   Check,
   ArrowDown, BookOpen, Heart,
   Copy,
-  Dices,
   Download,
   ExternalLink,
   Link2,
@@ -30,6 +29,7 @@ import type { useChatSession } from "./useChatSession";
 import type { Change } from "@/lib/optimistic";
 import { motion, useReducedMotion } from "motion/react";
 import { SPRING, pageTransition } from "@/lib/motion";
+import { ModelPicker } from "./ModelPicker";
 import { ThinkingControl } from "./ThinkingControl";
 import { AttachmentPreview, MediaButtons, PreferencePicker } from "./MessageTools";
 import { mediaMode, promptCaption, promptLabel } from "@/lib/messages";
@@ -54,7 +54,6 @@ interface ChatViewProps {
   act: (action: string, payload?: Record<string, unknown>) => Promise<unknown>;
   onGoWorker: () => void;
   onOpenTokens: () => void;
-  onStartProject: (answerId: string, questionId: string, title: string) => void;
   notify: (message: string, type?: "ok" | "error") => void;
   session: ReturnType<typeof useChatSession>;
   pending: Change[];
@@ -418,24 +417,27 @@ export function ChatView({
   act,
   onGoWorker,
   onOpenTokens,
-  onStartProject,
   notify,
   session,
   pending,
 }: ChatViewProps) {
   const reduce = useReducedMotion();
   const { roomId: selectedRoom, questionId: targetQuestion, draft, sending, failed, edit } = session;
-  const { preference, text, level, file } = draft;
+  const { preference, text, level, file, recipient } = draft;
+  const models = useMemo(() => new Map((state.favorites ?? []).map(model => [model.id, model])), [state.favorites]);
+  const selectedModel = recipient ? models.get(recipient) : undefined;
+  const savingModel = pending.some(c => c.action === "add_favorite_model" && c.payload.workerId === recipient);
+  const unavailable = !!recipient && !selectedModel?.available;
   const mode = mediaMode(file);
   const hasContent = !!promptLabel(text, file);
   const setText = (text: string) => edit({ text });
   const setLevel = (level: number) => edit({ level });
   const [panel, setPanel] = useState<"level" | null>(null);
-  const creatingProject = pending.some((change) => change.action === "create_project");
+  const favoriteLock = useRef(false);
   type Target = { question: QuestionRecord; answer: AnswerRecord };
   const [reportTarget, setReportTarget] = useState<(Target & { blockOnly: boolean }) | null>(null);
   const [shareTarget, setShareTarget] = useState<Target | null>(null);
-  const [projectTarget, setProjectTarget] = useState<Target | null>(null);
+  const [favoriteTarget, setFavoriteTarget] = useState<AnswerRecord | null>(null);
   const [revealOpen, setRevealOpen] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<QuestionRecord | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -459,7 +461,7 @@ export function ChatView({
     c.action === "cancel_question" && c.payload.questionId === id);
   // Optimistic cancellation hides the wait card before the server confirms it.
   const waiting = visibleQuestions.some(q => isWaiting(q) || cancelling(q.id));
-  const canSend = hasContent && !sending && !waiting;
+  const canSend = hasContent && !sending && !waiting && !savingModel && !unavailable;
   const waitingHint = "可以先写好下一条，收到回答或取消后再发送";
 
   useLayoutEffect(() => {
@@ -503,12 +505,13 @@ export function ChatView({
 
   function submitQuestion() {
     if (!canSend || submitLock.current) return;
-    if (state.device.credits < modeConfig.cost) {
+    if (!recipient && state.device.credits < modeConfig.cost) {
       setRevealOpen(true);
       return;
     }
     followEnd.current = true;
-    const context = visibleQuestions.filter((q) => q.answer).slice(-3).map((q) => q.id);
+    const context = visibleQuestions.filter(q => q.answer &&
+      (!q.requested_worker_id || q.requested_worker_id === recipient)).slice(-3).map(q => q.id);
     submitLock.current = true;
     void session.send(act, context).finally(() => { submitLock.current = false; });
     textareaRef.current?.focus({ preventScroll: true });
@@ -521,7 +524,7 @@ export function ChatView({
       const receipt = await act("cancel_question", {
         questionId: question.id, status: question.status, assignedAt: question.assigned_at,
       }) as { refund: number; already: boolean };
-      notify(receipt.already ? "这道题已取消" : receipt.refund > 0
+      notify(question.requested_worker_id ? "委托已撤回" : receipt.already ? "这道题已取消" : receipt.refund > 0
         ? `已取消，已退回 ${receipt.refund} 算力` : "已取消回答");
     } catch {
       // useActions restores the pending state and reloads any just-arrived answer.
@@ -537,9 +540,27 @@ export function ChatView({
     void act("super", { answerId: answer.id }).catch(swallowHandledError);
   }, [act, state.device.credits]);
 
-  const handleProject = useCallback((question: QuestionRecord, answer: AnswerRecord) => {
-    setProjectTarget({ question, answer });
-  }, []);
+  const handleFavorite = useCallback((answer: AnswerRecord) => {
+    if (models.has(answer.worker_device_id)) return notify("Ta 已经是你喜欢的小模型了");
+    if (state.device.credits < PRICES.favoriteModel) return setRevealOpen(true);
+    setFavoriteTarget(answer);
+  }, [models, notify, state.device.credits]);
+
+  async function saveFavorite() {
+    const answer = favoriteTarget;
+    if (!answer || favoriteLock.current) return;
+    setFavoriteTarget(null);
+    if (models.has(answer.worker_device_id)) return notify("Ta 已经是你喜欢的小模型了");
+    favoriteLock.current = true;
+    try {
+      await act("add_favorite_model", { workerId: answer.worker_device_id, answerId: answer.id });
+      notify("已添加，点发送键旁的小模型选择器就能找 Ta 聊");
+    } catch {
+      // useActions drops the optimistic heart and restores the debit.
+    } finally {
+      favoriteLock.current = false;
+    }
+  }
   const handleShare = useCallback((question: QuestionRecord, answer: AnswerRecord) => {
     setShareTarget({ question, answer });
   }, []);
@@ -584,7 +605,9 @@ export function ChatView({
                   onRate={handleRate}
                   onSuper={handleSuper}
                   onReport={handleReport}
-                  onProject={handleProject}
+                  recipientName={question.requested_worker_id ? models.get(question.requested_worker_id)?.name : undefined}
+                  favorite={!!question.answer && models.has(question.answer.worker_device_id)}
+                  onFavorite={handleFavorite}
                   onShare={handleShare}
                   onCopy={handleCopy}
                 />
@@ -594,10 +617,15 @@ export function ChatView({
                   <span className="sending-line" role="status">正在发送…</span>
                 ) : isWaiting(question) && (
                   <RiseIn distance={10}>
-                    <WaitState question={question} onCancel={() => {
+                    {question.requested_worker_id ? (
+                      <div className="chat-wait-card direct-wait">
+                        <span role="status" className="truncate">等「{models.get(question.requested_worker_id)?.name || "小模型"}」回复</span>
+                        <button type="button" className="cancel-question" onClick={() => void cancel(question)}>撤回委托</button>
+                      </div>
+                    ) : <WaitState question={question} onCancel={() => {
                       if (question.status === "assigned") setCancelTarget(question);
                       else void cancel(question);
-                    }} />
+                    }} />}
                   </RiseIn>
                 )}
                 {(question.status === "expired" || (question.status === "cancelled" && question.cancelled_at)) &&
@@ -610,7 +638,7 @@ export function ChatView({
                         audioDataUrl: question.request_audio_url ?? undefined,
                       } : undefined;
                       edit({ preference: question.reply_preference ?? question.mode, level: question.thinking_level,
-                        text: promptCaption(question), file });
+                        text: promptCaption(question), file, recipient: question.requested_worker_id ?? undefined });
                       textareaRef.current?.focus();
                     }}><RotateCcw size={14} /> 重新编辑</button>
                     <button className="ghost-btn small" onClick={onGoWorker}>我来答</button>
@@ -647,13 +675,13 @@ export function ChatView({
         <motion.div className="composer-box" layout={reduce ? false : "position"}
           layoutDependency={hasTurns} transition={{ layout: SPRING.snappy }}>
           <AttachmentPreview file={file} remove={() => edit({ file: undefined })} />
-          {file && <div className="attachment-cost">本次提问消耗 {modeConfig.cost} 算力</div>}
+          {file && <div className="attachment-cost">{recipient ? "使用 1 次委托附件额度" : `本次提问消耗 ${modeConfig.cost} 算力`}</div>}
           <textarea
             ref={textareaRef}
             value={text}
             maxLength={200}
             rows={1}
-            placeholder={file ? "补充一句话（选填）" : waiting ? "先写下一个问题…" : hasTurns ? "继续提问" : "问问另一位碳基小模型"}
+            placeholder={file ? "补充一句话（选填）" : waiting ? "先写下一个问题…" : selectedModel ? `问问${selectedModel.name}…` : hasTurns ? "继续提问" : "问问另一位碳基小模型"}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && !window.matchMedia("(pointer: coarse)").matches) {
@@ -667,16 +695,18 @@ export function ChatView({
           <div className="composer-tools">
             <MediaButtons device={state.device} act={act} notify={notify} setFile={file => edit({ file })} />
             <PreferencePicker value={preference} change={preference => edit({ preference })} />
-            <ThinkingControl level={level} mode={mode} open={panel === "level"}
+            {!recipient && <ThinkingControl level={level} mode={mode} open={panel === "level"}
               onChange={setLevel} onToggle={() => setPanel(panel === "level" ? null : "level")}
-              onClose={closePanel} />
+              onClose={closePanel} />}
             <span className="composer-spacer" />
             {text.length >= 160 && <span className="composer-count">{text.length}/200</span>}
-            <button className="icon-btn random-question" onClick={randomPrompt}
-              aria-label="随机来一题" title="随机来一题"><Dices size={19} /></button>
+            <ModelPicker models={state.favorites ?? []} recipient={recipient} choose={id => {
+              edit({ recipient: id });
+              textareaRef.current?.focus({ preventScroll: true });
+            }} randomPrompt={randomPrompt} />
             <motion.button className="send-btn" disabled={!canSend} onClick={submitQuestion}
               whileTap={reduce ? undefined : { scale: .91 }} transition={SPRING.snappy}
-              aria-label="发送问题" title={waiting ? waitingHint : `发送问题，消耗 ${modeConfig.cost} 算力`}>
+              aria-label="发送问题" title={waiting ? waitingHint : recipient ? `发送给${selectedModel?.name ?? "指定模型"}` : `发送问题，消耗 ${modeConfig.cost} 算力`}>
               {sending ? <Loader2 size={18} className="spin" /> : (
                 <motion.span key={canSend ? "ready" : "empty"}
                   initial={reduce || !canSend ? false : { y: 5, opacity: 0 }}
@@ -704,21 +734,20 @@ export function ChatView({
         )}
       </div>
       <p id={composerHintId} className="composer-disclaimer" aria-live="polite">
-        {waiting ? waitingHint : hasTurns ? "碳基小模型也可能犯错误，请仔细检查回答" : PRODUCT_TAGLINE}
+        {waiting ? waitingHint : unavailable ? "这位小模型暂时不能接收委托，请切换小模型" :
+          recipient ? "消息将送到对方的「收到的委托」，不参与随机匹配" :
+          hasTurns ? "碳基小模型也可能犯错误，请仔细检查回答" : PRODUCT_TAGLINE}
       </p>
 
       {reportTarget && <ReportDialog {...reportTarget} onClose={() => setReportTarget(null)} act={act} notify={notify} />}
       {shareTarget && <ShareDialog {...shareTarget} onClose={() => setShareTarget(null)} act={act} notify={notify} />}
 
-      <Modal open={!!projectTarget} title="建立长期项目？" onClose={() => setProjectTarget(null)} dismissible={!creatingProject}>
-        <p>与这位碳基小模型继续对话。新建项目需要 {PRICES.createProject} 算力。</p>
+      <Modal open={!!favoriteTarget} title="添加为喜欢的小模型" onClose={() => setFavoriteTarget(null)}>
+        <p>花 {PRICES.favoriteModel} 算力添加「{favoriteTarget?.worker_name}」。以后在发送键旁选中 Ta，就能直接发委托。</p>
+        <p className="favorite-note">Ta 会收到匿名提醒，不会看到是谁添加的。</p>
         <div className="modal-actions">
-          <button className="ghost-btn" disabled={creatingProject} onClick={() => setProjectTarget(null)}>取消</button>
-          <button className="pill-btn" disabled={creatingProject} onClick={() => {
-            if (!projectTarget || creatingProject) return;
-            const { question, answer } = projectTarget;
-            onStartProject(answer.id, question.id, truncate(question.text, 24));
-          }}>{creatingProject ? "正在建立…" : "继续"}</button>
+          <button type="button" className="ghost-btn" onClick={() => setFavoriteTarget(null)}>取消</button>
+          <button type="button" className="pill-btn" onClick={() => void saveFavorite()}>确认添加</button>
         </div>
       </Modal>
 

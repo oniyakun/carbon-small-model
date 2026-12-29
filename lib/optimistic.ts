@@ -1,4 +1,4 @@
-import type { AppState, AnswerRecord, DeviceRow, ProjectDetail, ProjectMessage, ProjectSummary, ProjectThread, QuestionRecord } from "./types";
+import type { AppState, AnswerRecord, DeviceRow, FavoriteModel, ProjectDetail, ProjectMessage, ProjectSummary, ProjectThread, QuestionRecord } from "./types";
 import type { Mode } from "./config";
 import { isWaiting } from "./queue.ts";
 
@@ -29,6 +29,8 @@ export function mutationKey(action: string, payload: Payload) {
     case "notif_read":
     case "notif_read_all":
       return "read";
+    case "add_favorite_model":
+      return "favorite:" + payload.workerId;
     case "ask":
       return "room:" + (payload.roomId ?? payload.localId);
     case "cancel_question":
@@ -83,14 +85,19 @@ export function applyChange(state: AppState, change: Change, result?: Payload): 
         request_audio_url: (result?.audioUrl ?? p.audioDataUrl) as string | undefined,
         thinking_level: Number(p.level),
         status: "queued",
+        requested_worker_id: typeof p.recipient === "string" ? p.recipient : null,
         created_at: at,
         assigned_at: null,
         answered_at: null,
         deadline: null,
         expires_at: null,
-        reward: cost,
+        reward: p.recipient ? 1 : cost,
       };
-      return { ...base, room_id: question.room_id, questions: [question, ...state.questions] };
+      const next = { ...base, room_id: question.room_id, questions: [question, ...state.questions] };
+      if (!p.recipient || p.mode === "normal") return next;
+      const today = at.slice(0, 10);
+      const used = next.device.daily_date === today ? next.device.daily_multimodal_used : 0;
+      return withDevice(next, { daily_date: today, daily_multimodal_used: used + 1 });
     }
     case "cancel_question": {
       const target = base.questions.find(q => q.id === p.questionId);
@@ -160,19 +167,18 @@ export function applyChange(state: AppState, change: Change, result?: Payload): 
     case "notif_read_all":
       return { ...base, notifications: base.notifications.map((item) =>
         !item.read_at && (action === "notif_read_all" || p.id === item.id) ? { ...item, read_at: at } : item) };
-    case "create_project": {
-      const question = base.questions.find((q) => q.id === p.questionId);
-      const answer = question?.answer;
-      if (!question || !answer) return base;
-      const existing = base.projects.find((project) => project.role === "owner" &&
-        project.status === "active" && project.partner_id === answer.worker_device_id);
-      const project: ProjectSummary = {
-        id: String(result?.project_id ?? id), title: existing?.title ?? String(p.title),
-        role: "owner", partner_name: answer.worker_name, partner_id: answer.worker_device_id,
-        partner_color: answer.worker_color, unread: 0, pending_count: existing?.pending_count ?? 0,
-        last_text: answer.text || question.text, updated_at: at, status: "active",
-      };
-      return { ...base, projects: [project, ...base.projects.filter((item) => item.id !== existing?.id && item.id !== project.id)] };
+    case "add_favorite_model": {
+      const answer = state.questions.find(q => q.answer?.id === p.answerId)?.answer;
+      const model = result?.model as FavoriteModel | undefined ?? (answer ? {
+        id: answer.worker_device_id, name: answer.worker_name, color: answer.worker_color, available: true,
+      } : undefined);
+      if (!model || state.favorites?.some(item => item.id === model.id)) return state;
+      return { ...base, favorites: [model, ...(state.favorites ?? [])] };
+    }
+    case "commission_answer": {
+      const updated = withProject(base, p.projectId, { pending_count: 0, last_text: "已回复" });
+      return result ? withDevice(updated, { credits: credits + Number(result.gained ?? 1),
+        stats_answered: state.device.stats_answered + 1 }) : updated;
     }
     case "project_delete":
       return { ...base, projects: base.projects.filter((item) => item.id !== p.projectId) };

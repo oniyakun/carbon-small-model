@@ -127,6 +127,13 @@ export function AppShell() {
       setInitialName("");
       setAccountDialog(null);
     }
+    const previous = stateRef.current;
+    if (previous?.device.id === next.device.id) {
+      const favoriteNotice = next.notifications.find(item => item.kind === "model_favorite" && !item.read_at);
+      if (favoriteNotice && !previous.notifications.some(item => item.id === favoriteNotice.id)) {
+        notify(favoriteNotice.title);
+      }
+    }
     stateRef.current = next;
     setSnapshot(previous => keepArchive(previous, next));
     setFatal(null);
@@ -146,7 +153,7 @@ export function AppShell() {
       setDrawerOpen(false);
       stopAlert.current = alertForJob(currentJob.id, currentJob.deadline);
     }
-  }, [reset, setDrafts, setUnsent, setModes, setFiles]);
+  }, [notify, reset, setDrafts, setUnsent, setModes, setFiles]);
 
   // Discard any read that started before a write. The final write schedules reconciliation.
   const refresh = useCallback((): Promise<void> => {
@@ -308,7 +315,7 @@ export function AppShell() {
   useEffect(() => {
     const syncHash = () => {
       const hash = window.location.hash.replace("#", "");
-      const next = hash === "ai-start" ? "ans" : isView(hash) ? hash : "ask";
+      const next = hash === "ai-start" ? "ans" : hash === "projects" ? "ask" : isView(hash) ? hash : "ask";
       setRole((role) => viewRole(next, role));
       setView(next);
     };
@@ -346,7 +353,7 @@ export function AppShell() {
 
   const needsName = Boolean(state && gatesReady && !gate && !accountDialog && !state.device.display_name && !nameDismissed);
   const revealEligible = Boolean(!pending.length && gatesReady && !gate && !needsName && !taskOpen && state && !state.device.revealed &&
-    state.device.credits === 0 && (state.device.stats_answered > 0 ||
+    state.device.credits === 0 && !state.favorites?.some(model => model.available) && (state.device.stats_answered > 0 ||
       state.questions.some((question) => question.answer)));
 
   useEffect(() => {
@@ -383,9 +390,10 @@ export function AppShell() {
   }, []);
 
   const openChat = useCallback((roomId: string | null, questionId?: string) => {
-    select(roomId, questionId);
+    const latest = roomId ? state?.questions.find(q => q.room_id === roomId) : undefined;
+    select(roomId, questionId, latest?.requested_worker_id);
     go("ask");
-  }, [go, select]);
+  }, [go, select, state?.questions]);
 
   const openAnswer = async (questionId: string, notificationId: string) => {
     const identity = state?.device.id;
@@ -435,18 +443,6 @@ export function AppShell() {
     const project = state?.projects.find((item) => item.id === id);
     go(project?.role === "worker" ? "commissions" : "projects");
     setProjectTarget(id);
-  };
-
-  const startProject = async (answerId: string, questionId: string, title: string) => {
-    const localId = "creating:" + answerId;
-    go("projects");
-    setProjectTarget(localId);
-    try {
-      const receipt = await act("create_project", { localId, questionId, answerId, title }) as { project_id: string };
-      setProjectTarget((current) => current === localId ? receipt.project_id : current);
-    } catch {
-      setProjectTarget((current) => current === localId ? null : current);
-    }
   };
 
   const beginAge = () => {
@@ -585,7 +581,6 @@ export function AppShell() {
             act={act}
             onGoWorker={() => go("ans")}
             onOpenTokens={() => go("tokens")}
-            onStartProject={startProject}
             notify={notify}
           />
         )}
@@ -624,13 +619,20 @@ export function AppShell() {
                 refresh={refresh}
                 notify={notify}
                 selected={projectTarget}
-                onSelect={setProjectTarget}
+                onSelect={id => {
+                  if (!id && view === "projects") go("ask");
+                  else setProjectTarget(id);
+                }}
               />
             )}
             {view === "ranking" && <RankingView state={state} act={act} />}
             {view === "notifications" && (
               <NotificationsView initialId={notificationTarget} state={state} act={act} notify={notify}
                 onAnswer={openAnswer}
+                onCommission={(id, notice) => {
+                  openProjects(id);
+                  void act("notif_read", { id: notice }).catch(() => undefined);
+                }}
                 onFollowUp={(target) => {
                   go("history");
                   setFollowUpTarget(target);

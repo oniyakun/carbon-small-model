@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Bell, Check, ChevronRight, FolderOpen, MessageCircle, RefreshCw, Search, Shield, Star, Trophy,
+  Bell, Check, ChevronRight, Heart, Inbox, MessageCircle, RefreshCw, Search, Shield, Star, Trophy,
 } from "lucide-react";
 import { EVOLUTION_TITLES as titles, MODEL_COLORS, MODE_ORDER, MODES, PRICES } from "@/lib/config";
 import type { AppState, FollowUp, ViewName } from "@/lib/types";
@@ -117,8 +117,8 @@ export function RankingView({ state, act }: Pick<PageProps, "state" | "act">) {
 const prices = [
   ["超级赞", PRICES.superLike],
   ["语音变声", PRICES.voiceEffect],
-  ["创建长期项目", PRICES.createProject],
-  ["项目内新建对话", PRICES.newProjectThread],
+  ["添加喜欢的小模型", PRICES.favoriteModel],
+  ["旧对话另开话题", PRICES.newProjectThread],
   ["修改昵称", PRICES.rename],
 ];
 
@@ -137,7 +137,7 @@ export function TokenView({ state, act, notify }: PageProps) {
       <PageIntro title="我的算力" description="提问花算力，答题和收到超级赞都能赚算力。" />
       <dl className="sec-stats">
         <div><dt>可用算力</dt><dd>{formatNumber(device.credits)}</dd></div>
-        <div><dt>今日项目额度已用</dt><dd>{used} <span>/ {quota}</span></dd></div>
+        <div><dt>今日附件额度已用</dt><dd>{used} <span>/ {quota}</span></dd></div>
       </dl>
       <section className="sec-panel">
         <h2>演化称号</h2>
@@ -169,7 +169,7 @@ export function TokenView({ state, act, notify }: PageProps) {
       <section className="sec-panel">
         <div className="sec-setting-row sec-form-row">
           <div>
-            <h2>项目回复额度</h2>
+            <h2>委托附件额度</h2>
             <p>图片、绘画和语音请求共享每日额度，今日还可使用 {Math.max(0, quota - used)} 次。</p>
           </div>
           <button type="button" className="ghost-btn small" disabled={!!busy || device.credits < PRICES.dailyBoost}
@@ -196,7 +196,7 @@ export function TokenView({ state, act, notify }: PageProps) {
             </div>
           ))}
       </section>
-      {purchase && <ConfirmDialog title={upgrading ? `解锁「${titles[next?.level]}」？` : "增加今日项目额度？"}
+      {purchase && <ConfirmDialog title={upgrading ? `解锁「${titles[next?.level]}」？` : "增加今日附件额度？"}
         label={upgrading ? "确认解锁" : "确认增加"} busy={!!busy} disabled={device.credits < cost}
         onClose={() => setPurchase(null)}
         onConfirm={async () => {
@@ -211,10 +211,11 @@ export function TokenView({ state, act, notify }: PageProps) {
   );
 }
 
-export function NotificationsView({ state, act, notify, initialId, onFollowUp, onAnswer }: PageProps & {
+export function NotificationsView({ state, act, notify, initialId, onFollowUp, onAnswer, onCommission }: PageProps & {
   initialId?: string | null;
   onFollowUp: (item: FollowUp) => void;
   onAnswer: (questionId: string, notificationId: string) => void;
+  onCommission: (id: string, notice: string) => void;
 }) {
   const { busy, run } = usePageAction({ act, notify });
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -253,26 +254,31 @@ export function NotificationsView({ state, act, notify, initialId, onFollowUp, o
         </div>
       </div>
       {!list.length && <EmptyState icon={<Bell size={24} />}
-        title={unreadOnly ? "没有未读通知" : "暂时没有通知"} text="收到新回答、项目消息或赞时，会在这里提醒你。" />}
+        title={unreadOnly ? "没有未读通知" : "暂时没有通知"} text="收到回答、委托或喜欢时，会在这里提醒你。" />}
       {list.map((item) => {
         const followUp = getFollowUp(item);
         const answerQuestion = item.kind === "answer" ? item.data?.questionId : undefined;
+        const commissionId = item.kind === "commission" && typeof item.data?.roomId === "string"
+          ? "direct:" + item.data.roomId : item.data?.projectId;
+        const destination = state.projects.find(chat => chat.id === commissionId);
         const reportId = item.data?.reportId;
         const reported = item.kind === "report_upheld" ||
           (["answer_reported", "question_reported", "project_reported"].includes(item.kind) && !reviewed.has(reportId));
         const Icon = reported ? Shield : item.kind.includes("super") ? Star :
-          item.kind.startsWith("project_") ? FolderOpen : item.kind === "answer" || followUp ? MessageCircle : Bell;
+          item.kind === "model_favorite" ? Heart : item.kind === "commission" || item.kind.startsWith("project_") ? Inbox : item.kind === "answer" || followUp ? MessageCircle : Bell;
         return (
           <article key={item.id} className="sec-notification" tabIndex={-1}
             ref={item.id === initialId ? target : null}>
-            <Icon size={18} aria-hidden />
+            <Icon size={18} aria-hidden className={item.kind === "model_favorite" ? "notice-favorite" : undefined} />
             <div>
               <header>
                 <h2>{item.title}{!item.read_at && <span className="sec-unread-dot" aria-label="未读" />}</h2>
                 <time dateTime={item.created_at}>{formatDate(item.created_at)}</time>
               </header>
-              <p>{item.body}</p>
+              {item.body && <p>{item.body}</p>}
               <div className="sec-reply-actions">
+                {destination && <button type="button" className="view-follow-up" onClick={() => onCommission(destination.id, item.id)}>
+                  {destination.role === "worker" ? "查看委托" : "查看对话"} <ChevronRight size={14} /></button>}
                 {typeof answerQuestion === "string" && <button type="button" className="view-follow-up"
                   onClick={() => onAnswer(answerQuestion, item.id)}>查看回答 <ChevronRight size={14} /></button>}
                 {followUp && <button type="button" className="view-follow-up"
@@ -380,7 +386,7 @@ export function SearchView({
   return (
     <section className="view-page sec-page">
       <PageIntro title="搜索" />
-      <SearchBox query={query} onChange={setQuery} placeholder="搜索最近的对话、项目和通知" autoFocus />
+      <SearchBox query={query} onChange={setQuery} placeholder="搜索对话、委托和通知" autoFocus />
       {!needle ? (
         <section className="sec-result-group">
           <h2>最近对话</h2>
@@ -441,7 +447,7 @@ export function SearchView({
           {projects.length ? (
             <section className="sec-result-group">
               <h2>
-                  <span>项目和委托</span>
+                  <span>委托与以前的对话</span>
                 <em>{projects.length}</em>
               </h2>
               {projects.map((project) => (
@@ -453,7 +459,7 @@ export function SearchView({
                     onNavigate("projects", { projectId: project.id })
                   }
                 >
-                  <FolderOpen size={18} />
+                  <Inbox size={18} />
                   <span>
                     <strong>
                       <HighlightText text={project.title} query={needle} />

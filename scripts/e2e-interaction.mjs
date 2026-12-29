@@ -33,7 +33,7 @@ function fixture() {
     },
     worker: { online: false, modes: ["normal"], current_question: null, context: [] },
     online: { workers: 2, askers: 0 }, queue: { waiting: 0, workers: 2, est_seconds: 0 },
-    questions: [structuredClone(question)], room_id: "r1", projects: [owner, job],
+    questions: [structuredClone(question)], room_id: "r1", projects: [owner, job], favorites: [], favoriteCount: 0,
     notifications: [{ id: "n1", title: "新回复", body: "打开看看", created_at: timestamp, kind: "answer" }],
     mutes: [], blocks: [], ledger: [], features: { reports: true },
   };
@@ -230,15 +230,15 @@ async function chat() {
   await expect(page.locator(".credit-pill")).toContainText("119");
   await expect(down).toHaveAttribute("aria-pressed", "true");
   await button("更多操作").click();
-  await button("建立长期项目").click();
-  await button("继续").click();
-  const creation = await next("create_project");
-  await expect(page.locator(".sec-project-detail")).toBeVisible();
+  await button("添加为喜欢的小模型").click();
+  await button("确认添加").click();
+  const creation = await next("add_favorite_model");
+  await expect(button("喜欢小模型 小树")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".credit-pill")).toContainText("109");
   creation.fail();
   await expect(page.locator(".credit-pill")).toContainText("119");
   await expect(page.locator(".sec-project-detail")).toHaveCount(0);
-  await expect(page.locator(".sec-result-card")).toHaveCount(1);
+  await expect(button("喜欢小模型 小树")).toHaveAttribute("aria-pressed", "false");
   console.log("PASS queued/assigned draft lock, independent rooms, reply context, optimistic chat and rollback");
 }
 
@@ -271,7 +271,7 @@ async function desk() {
   await slider.press("Enter");
   await page.locator(".menu-trigger").click();
   await page.locator("dialog .drawer-user").click();
-  const dm = page.getByRole("switch", { name: "接受长期委托" });
+  const dm = page.getByRole("switch", { name: "接受指定委托" });
   const global = page.getByRole("switch", { name: "接收其他语言的问题" });
   await dm.click();
   const setting = await next("set_accept_dm");
@@ -330,14 +330,127 @@ async function worker() {
   console.log("PASS submit and skip hide immediately and restore the same editor on failure");
 }
 
+async function favoriteFlow() {
+  const {page, state, next, button}=await setup();
+  const model={id:"other",name:"小树",color:0,available:true};
+  state.projects=[];
+  state.device.revealed=false;
+  state.device.credits=10;
+  state.questions.push({...question,id:"same-model",room_id:"another",text:"另一次相遇",
+    answer:{...question.answer,id:"second"}});
+  await page.reload();
+  await expect(button("我发起的项目")).toHaveCount(0);
+  await page.locator(".sidebar-room").filter({hasText:"旧对话"}).click();
+  await button("喜欢小模型 小树").click();
+  await expect(page.getByRole("dialog")).toContainText("10 算力");
+  await expect(page.getByRole("dialog")).toContainText("匿名");
+  await button("确认添加").click();
+  const saved=await next("add_favorite_model");
+  assert.equal(saved.payload.answerId,"a1");
+  await expect(page.locator(".credit-pill")).toHaveText(/0\s*算力/);
+  await expect(button("喜欢小模型 小树")).toHaveAttribute("aria-pressed","true");
+  state.favorites=[model];state.device.credits=0;
+  saved.succeed({model,credits:0});
+  await page.waitForTimeout(480);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".sidebar-room")).toHaveCount(2);
+  await expect(page.locator(".answer-text")).toHaveText(question.answer.text);
+  await page.locator(".sidebar-room").filter({hasText:"另一次相遇"}).click();
+  await button("更多操作").click();
+  await button("添加为喜欢的小模型").click();
+  await expect(page.getByText("Ta 已经是你喜欢的小模型了",{exact:true})).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const field=page.getByLabel("输入问题",{exact:true});
+  await field.fill("我还想问你一件事");
+  await button("选择小模型，当前随机匹配").click();
+  await page.getByRole("group",{name:"选择小模型"}).getByRole("button",{name:"小树"}).click();
+  await expect(field).toHaveValue("我还想问你一件事");
+  await expect(page.locator(".thinking-trigger")).toHaveCount(0);
+  await expect(page.locator(".user-bubble")).toHaveText("另一次相遇");
+  await field.press("Enter");
+  const dispatch=await next("ask");
+  assert.equal(dispatch.payload.recipient,model.id);
+  assert.equal(dispatch.payload.roomId,"another");
+  assert.deepEqual(dispatch.payload.context,["same-model"]);
+  const direct={...question,id:"d1",room_id:"another",text:dispatch.payload.text,status:"queued",answer:null,
+    requested_worker_id:model.id,created_at:new Date().toISOString()};
+  state.questions.unshift(direct);
+  dispatch.succeed({roomId:direct.room_id,questionId:direct.id,credits:0});
+  await expect(button("撤回委托")).toBeVisible();
+  await field.fill("这条先留着");
+  await button("选择小模型，当前小树").click();
+  await button("随机匹配").click();
+  await expect(field).toHaveValue("这条先留着");
+  await expect(button("发送问题")).toBeDisabled();
+  await button("撤回委托").click();
+  const withdrawal=await next("cancel_question");
+  assert.equal(withdrawal.payload.questionId,"d1");
+  Object.assign(direct,{status:"cancelled",cancelled_at:timestamp,cancel_refund:0});
+  withdrawal.succeed({refund:0,cancelledAt:timestamp});
+  await expect(button("发送问题")).toBeEnabled();
+  await expect(page.locator(".chat-expired")).toContainText("委托已撤回");
+  await expect(page.locator(".credit-pill")).toHaveText(/0\s*算力/);
+  await button("新对话").click();
+  await expect(button("选择小模型，当前随机匹配")).toBeVisible();
+  await expect(field).toHaveValue("");
+  console.log("PASS private favorite costs 10 once, duplicate handled at zero credits, no new room, chooser keeps drafts, direct withdrawal");
+}
+
+async function commissionFlow() {
+  const {page,state,button,next}=await setup(390);
+  const title="你被一个人添加为喜欢的小模型了！";
+  await button("我来答").click();
+  state.favoriteCount=1;
+  state.notifications=[{id:"fav",kind:"model_favorite",title,body:"",data:{},created_at:timestamp}];
+  await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+  await expect(page.locator(".worker-totals")).toContainText("被喜欢1人");
+  await expect(page.getByText(title,{exact:true})).toBeVisible();
+  state.projects=[{...job,id:"direct:private",title:"今天过得怎么样？",partner_name:"小海",direct:true}];
+  state.notifications.unshift({id:"dm",kind:"commission",title:"收到一条新委托",body:"来看看",data:{roomId:"private",questionId:"dm1"},created_at:timestamp});
+  await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+  await page.locator(".notice-button").click();
+  await expect(page.locator(".sec-notification").filter({hasText:title})).not.toContainText("小海");
+  await button("查看委托").click();
+  const read=await next("notif_read");
+  assert.equal(read.payload.id,"dm");
+  state.notifications[0].read_at=timestamp;
+  read.succeed();
+  const load=await next("commission_get");
+  assert.equal(load.payload.roomId,"private");
+  const turn={...question,id:"dm1",room_id:"private",requested_worker_id:state.device.id,status:"queued",text:"今天过得怎么样？",answer:null};
+  load.succeed([question,turn]);
+  const reply=page.getByLabel("委托回复");
+  await expect(page.locator(".user-bubble").last()).toHaveText(turn.text);
+  await reply.fill("有点忙，不过很开心");
+  await button("发送回复").click();
+  const answer=await next("commission_answer");
+  assert.equal(answer.payload.questionId,"dm1");
+  await expect(reply).toHaveCount(0);
+  await expect(page.locator(".answer-text").last()).toHaveText("有点忙，不过很开心");
+  answer.fail();
+  const refresh=await next("commission_get");
+  refresh.succeed([question,turn]);
+  await expect(reply).toHaveValue("有点忙，不过很开心");
+  await reply.press("Enter");
+  const again=await next("commission_answer");
+  state.projects[0].pending_count=0;
+  state.device.credits++;
+  again.succeed({answer_id:"danswer",gained:1});
+  const reread=await next("commission_get");
+  reread.succeed([question,{...turn,status:"answered",answer:{...question.answer,id:"danswer",
+    worker_device_id:state.device.id,text:again.payload.text}}]);
+  await expect(page.locator('.my-conversation .answer-block[data-mine="true"]')).toContainText(again.payload.text);
+  await expect(reply).toHaveCount(0);
+  console.log("PASS anonymous alert, distinct favorites total, notification opens scoped commission, reply rollback and success");
+}
+
 async function projects() {
   const { page, button, next } = await setup();
-  await button("我发起的项目").click();
+  await expect(button("我发起的项目")).toHaveCount(0);
+  const old = page.locator(".sidebar-room").filter({hasText:"周末计划"});
   const project = page.locator(".sec-result-card");
-  await expect(project).toHaveCount(1);
-  await expect(project).toContainText("周末计划");
-  await project.click();
-  const editor = page.getByRole("textbox", {name:"项目请求"});
+  await old.click();
+  const editor = page.getByRole("textbox", {name:"委托",exact:true});
   await editor.fill("再去看海");
   await editor.press("Enter");
   const sending = await next("project_send");
@@ -356,11 +469,10 @@ async function projects() {
   await expect(project).toHaveCount(1);
   await expect(project).toContainText("猫咪插画");
   await project.click();
-  const reply = page.getByRole("textbox", {name:"项目回复"});
+  const reply = page.getByRole("textbox", {name:"委托回复",exact:true});
   await reply.fill("给它加顶帽子");
   await button("我来问").click();
-  await button("我发起的项目").click();
-  await project.click();
+  await old.click();
   await expect(editor).toHaveValue("再去看海");
   await button("我来答").click();
   await page.locator(".drawer-item").filter({hasText:"收到的委托"}).click();
@@ -519,7 +631,7 @@ async function cancelAssignedAndReadReply() {
     deadline: new Date(Date.now()+90000).toISOString() };
   state.questions=[old];
   await page.reload();
-  await page.locator(".sidebar-room").click();
+  await page.locator(".sidebar-room").filter({hasText:"旧对话"}).click();
   const draft = page.getByLabel("输入问题");
   await draft.fill("准备好的下一条");
   await expect(button("发送问题")).toBeDisabled();
@@ -562,7 +674,7 @@ async function cancelAssignedAndReadReply() {
   state.notifications.unshift({id:"latest",kind:"answer",title:"新回答",body:"打开看看",read_at:null,
     data:{questionId:latest.id,roomId:latest.room_id},created_at:timestamp});
   await page.reload();
-  const newest=page.locator(".sidebar-room").first();
+  const newest=page.locator(".sidebar-room").filter({hasText:"很久以前的问题"});
   const dot=newest.getByRole("img",{name:"有新回复"});
   await expect(dot).toBeVisible();
   await expect(dot).toHaveCSS("background-color","rgb(255, 150, 62)");
@@ -670,7 +782,7 @@ async function backgroundAlerts() {
 }
 
 try {
-  const checks = await Promise.allSettled([chat(), desk(), worker(), projects(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts(), cancelAssignedAndReadReply()]);
+  const checks = await Promise.allSettled([chat(), desk(), worker(), projects(), favoriteFlow(), commissionFlow(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts(), cancelAssignedAndReadReply()]);
   for (const check of checks) if (check.status === "rejected") errors.push(check.reason);
   if (errors.length) throw new AggregateError(errors, "Interaction checks failed");
 } finally {

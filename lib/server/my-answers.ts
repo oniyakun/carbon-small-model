@@ -35,12 +35,31 @@ export async function myAnswerConversation(db: SupabaseClient, device: DeviceRow
     .eq("id", own.question_id).maybeSingle();
   if (targetError) throw targetError;
   if (!target) throw new Error("找不到对应对话");
+  return readTurns(db, device, target);
+}
+
+// A commission opens the existing room only through the latest message
+// addressed to this worker. Later turns and other recipients' messages stay private.
+export async function receivedCommission(db: SupabaseClient, device: DeviceRow, roomId: string) {
+  const { data: target } = await db.from("questions").select("device_id,room_id,created_at")
+    .eq("requested_worker_id", device.id).eq("room_id", roomId)
+    .in("status", ["queued", "answered"]).order("created_at", { ascending: false }).limit(1).maybeSingle().throwOnError();
+  if (!target) return null;
+  return readTurns(db, device, target, target.created_at);
+}
+
+async function readTurns(db: SupabaseClient, device: DeviceRow,
+  target: { room_id: string; device_id: string }, through?: string): Promise<QuestionRecord[]> {
+  const deviceId = device.id;
   const rows: Array<Parameters<typeof toQuestionRecord>[0]> = [];
   for (let offset = 0; ; offset += 200) {
-    const { data, error } = await db.from("questions").select("*")
+    const query = db.from("questions").select("*")
       .eq("room_id", target.room_id).eq("device_id", target.device_id)
+      .or(`requested_worker_id.is.null,requested_worker_id.eq.${deviceId}`)
       .order("created_at", { ascending: true }).order("id", { ascending: true })
       .range(offset, offset + 199);
+    if (through) query.lte("created_at", through).neq("status", "cancelled");
+    const { data, error } = await query;
     if (error) throw error;
     rows.push(...(data ?? []) as typeof rows);
     if (!data || data.length < 200) break;
@@ -52,9 +71,9 @@ export async function myAnswerConversation(db: SupabaseClient, device: DeviceRow
     if (error) throw error;
     answers.push(...(data ?? []) as typeof answers);
   }
-  const { data: workers, error: workerError } = await db.from("devices")
+  const { data: workers, error: workerError } = answers.length ? await db.from("devices")
     .select("id,display_name,model_color,model_level")
-    .in("id", [...new Set(answers.map((a) => a.worker_device_id))]);
+    .in("id", [...new Set(answers.map((a) => a.worker_device_id))]) : { data: [], error: null };
   if (workerError) throw workerError;
   const workerMap = new Map((workers ?? []).map((w) => [w.id, w]));
   const answerMap = new Map(answers.map((a) => [a.question_id,

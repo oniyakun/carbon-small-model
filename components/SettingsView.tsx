@@ -179,7 +179,7 @@ export function SettingsView({ state, act, notify, onOpen, onRefresh }: PageProp
     },
     erase: {
       title: "永久清空个人数据？",
-      text: "将清除当前身份的提问、项目、通知、评分和屏蔽设置，清零算力并重置昵称和称号。" +
+      text: "将清除当前身份的提问、喜欢的小模型、委托、通知、评分和屏蔽设置，清零算力并重置昵称和称号。" +
         (device.account ? "此操作会影响所有已登录设备，不会注销邮箱账号。" : "") + "此操作无法撤销。",
       label: "永久清空",
       submit: async () => {
@@ -224,7 +224,7 @@ export function SettingsView({ state, act, notify, onOpen, onRefresh }: PageProp
             <button type="button" className="ghost-btn small" disabled={!!busy}
               onClick={() => setDialog("adult")}>确认年龄</button>}
         </div>
-        <ToggleRow title="接受长期委托" description="愿意和同一个人继续聊下去。"
+        <ToggleRow title="接受指定委托" description="允许别人把你添加为喜欢的小模型，单独找你回答。关闭后仍能回复已有委托。"
           checked={device.accept_dm}
           onChange={(value) => void act("set_accept_dm", { value }).catch(() => undefined)} />
         <ToggleRow title="接收其他语言的问题" description="上班时也愿意尝试用其他语言回答。"
@@ -333,7 +333,7 @@ export function SettingsView({ state, act, notify, onOpen, onRefresh }: PageProp
           <div key={block.id} className="sec-setting-row">
             <div>
               <strong>{block.name}</strong>
-              <p>{block.scope === "answer" ? "回答者" : block.scope === "dm" ? "项目伙伴" : "提问者"} · {ago(block.created_at)}</p>
+              <p>{block.scope === "answer" ? "回答者" : block.scope === "dm" ? "委托对象" : "提问者"} · {ago(block.created_at)}</p>
             </div>
             <button type="button" className="ghost-btn small" disabled={!!busy}
               onClick={() => void run("unblock", { blockId: block.id }, "已恢复响应")}>恢复</button>

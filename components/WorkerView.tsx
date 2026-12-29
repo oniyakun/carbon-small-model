@@ -118,6 +118,7 @@ function WorkerDesk({ state, act, onOpenTask, onOpenTokens, handingIn }: WorkerV
           <dl className="worker-totals">
             <div><dt>累计回答</dt><dd>{formatNumber(device.stats_answered)}</dd></div>
             <div><dt>获得点赞</dt><dd>{formatNumber(device.stats_likes)}</dd></div>
+            <div><dt>被喜欢</dt><dd>{formatNumber(state.favoriteCount ?? 0)}<span className="favorite-people">人</span></dd></div>
             <div><dt>模型表现</dt><dd>{device.stats_perf == null ? "—" : device.stats_perf.toFixed(1) + "%"}</dd></div>
           </dl>
         </section>

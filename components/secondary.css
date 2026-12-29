@@ -41,7 +41,7 @@
 @keyframes sec-spin { to { transform: rotate(1turn); } }
 .sec-page .danger-text, .sec-page .danger-text:hover:not(:disabled) { color: var(--red); }
 
-.sec-toolbar, .sec-detail-actions, .sec-answer-actions, .sec-composer-foot,
+.sec-toolbar, .sec-answer-actions, .sec-composer-foot,
 .sec-back, .sec-reply-actions, .sec-reply-actions > *, .sec-checkbox-row {
   display: flex;
   align-items: center;
@@ -122,7 +122,11 @@
   height: 1px;
   background: var(--line);
 }
-.sec-result-card > span, .my-answer-entry > span { flex: 1; }
+.sec-result-card > span:not(.room-unread-dot), .my-answer-entry > span { flex: 1; }
+.sec-notification .notice-favorite { color: #f5a3ad; fill: currentColor; }
+.sec-chat-panel .my-conversation { width: 100%; padding: 0; }
+.sec-project-detail > .composer-box { flex: none; }
+.sec-project-detail .composer-tools .send-btn { margin-left: auto; }
 .sec-result-card strong, .my-answer-entry strong, .sec-rank-row strong, .sec-partner h1 {
   display: block;
   font-weight: 500;
@@ -191,7 +195,7 @@
 .sec-partner { flex: 1; }
 .sec-partner h1 { font-size: 17px; }
 .sec-partner p, .sec-composer-foot, .sec-answer-actions span { font-size: 12px; color: var(--mute); }
-.sec-detail-actions, .sec-thread-strip > button { flex: none; }
+.sec-thread-strip > button { flex: none; }
 .sec-thread-strip { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .sec-thread-tabs { overflow-x: auto; padding: 3px; margin: -3px; }
 .sec-thread-tabs button { max-width: min(100%, 230px); flex: none; }
@@ -412,8 +416,6 @@ a.sec-setting-row:hover { text-decoration: underline; }
   .sec-code-display .ghost-btn { margin-left: auto; }
   .sec-code-display { width: 100%; }
   .sec-detail-top { flex-wrap: wrap; }
-  .sec-detail-actions { gap: 4px; }
-  .sec-detail-actions .ghost-btn { padding-inline: 9px; }
   .sec-rank-row {
     grid-template-columns: 34px minmax(0, 1fr) 38px 40px 52px 40px;
     padding-inline: 0;
@@ -427,7 +429,6 @@ a.sec-setting-row:hover { text-decoration: underline; }
   .my-answer-entry > svg { grid-area: 1 / 2 / 3; }
 }
 @container secondary (max-width: 355px) {
-  .sec-detail-actions { width: 100%; padding-left: 38px; }
   .sec-rank-row { grid-template-columns: 30px minmax(0, 1fr) 34px 34px 46px 34px; }
   .sec-stats > div { padding-inline: 8px; }
 }

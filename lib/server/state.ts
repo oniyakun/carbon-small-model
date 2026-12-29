@@ -13,13 +13,13 @@ import type {
   DeviceRow,
   LedgerRecord,
   NotificationRecord,
-  ProjectSummary,
   QuestionRecord,
   PromptContent,
 } from "../types";
 import type { Mode } from "../config";
 
 type DbQuestion = PromptContent & {
+  requested_worker_id: string | null;
   id: string;
   room_id: string;
   device_id: string;
@@ -62,17 +62,6 @@ type DbRating = {
   super_count: number;
 };
 
-type DbProject = {
-  id: string;
-  owner_device_id: string;
-  worker_device_id: string;
-  title: string;
-  status: ProjectSummary["status"];
-  unread_owner: number;
-  unread_worker: number;
-  updated_at: string;
-};
-
 const CONTEXT_TURN_LIMIT = 6;
 
 // Keep system messages consistent for both old and new notifications.
@@ -80,10 +69,14 @@ function formatNotification(item: NotificationRecord): NotificationRecord {
   switch (item.kind) {
     case "answer":
       return { ...item, title: "你的问题有回答了", body: item.body || "打开对话，看看对方发来的回答。" };
+    case "model_favorite":
+      return { ...item, title: "你被一个人添加为喜欢的小模型了！", body: "", data: {} };
     case "project":
-      return { ...item, title: "有人想继续和你聊", body: "你收到了一份长期项目委托。" };
+      return { ...item, title: "有人想继续和你聊", body: "可以在「收到的委托」里查看以前的对话。" };
+    case "project_request":
+      return { ...item, title: "收到一条新委托" };
     case "project_answer":
-      return { ...item, title: "长期项目有新回复", body: "对方回复了你的项目消息。" };
+      return { ...item, title: "委托有新回复", body: "对方回复了你的消息。" };
     case "super_like":
       return { ...item, title: "收到超级赞", body: "有人给你的回答送了一个超级赞，你获得了 1 算力。" };
     case "rating":
@@ -140,6 +133,7 @@ export function toQuestionRecord(
     reply_preference: question.reply_preference ?? question.mode,
     id: question.id,
     room_id: question.room_id,
+    requested_worker_id: question.requested_worker_id,
     text: question.text,
     mode: question.mode,
     thinking_level: question.thinking_level,
@@ -249,13 +243,7 @@ export async function buildAppState(
         .eq("device_id", deviceId)
         .order("created_at", { ascending: false }),
       supabase.from("mute_words").select("word").eq("device_id", deviceId),
-      supabase
-        .from("projects")
-        .select("*")
-        .or(`owner_device_id.eq.${deviceId},worker_device_id.eq.${deviceId}`)
-        .neq("status", "deleted")
-        .order("updated_at", { ascending: false })
-        .limit(50),
+      supabase.rpc("model_inbox", { p_device: deviceId }),
       supabase.rpc("queue_summary"),
     ]);
 
@@ -281,7 +269,7 @@ export async function buildAppState(
   const answerIds = dbAnswers.map((answer) => answer.id);
   const workerIds = Array.from(new Set(dbAnswers.map((answer) => answer.worker_device_id)));
 
-  const [workersResult, ratingsResult, currentQuestionResult, projectMessagesResult] =
+  const [workersResult, ratingsResult, currentQuestionResult] =
     await Promise.all([
       workerIds.length
         ? supabase
@@ -299,16 +287,6 @@ export async function buildAppState(
         ? supabase.from("questions").select("*").eq("id", currentQuestionId)
           .eq("assigned_device_id", deviceId).eq("status", "assigned").maybeSingle().throwOnError()
         : Promise.resolve({ data: null }),
-      (projectsResult.data ?? []).length
-        ? supabase
-            .from("project_messages")
-            .select("project_id,status,text,answer_text,created_at")
-            .in(
-              "project_id",
-              ((projectsResult.data ?? []) as DbProject[]).map((project) => project.id),
-            )
-            .order("created_at", { ascending: false })
-        : Promise.resolve({ data: [] }),
     ]);
 
   const workerMap = new Map(
@@ -358,6 +336,7 @@ export async function buildAppState(
       .from("questions")
       .select("*")
       .eq("room_id", currentDb.room_id)
+      .or(`requested_worker_id.is.null,requested_worker_id.eq.${deviceId}`)
       .neq("id", currentDb.id)
       .eq("status", "answered")
       .lt("created_at", currentDb.created_at)
@@ -411,57 +390,7 @@ export async function buildAppState(
     }
   }
 
-  const dbProjects = (projectsResult.data ?? []) as DbProject[];
-  const projectMessageRows = (projectMessagesResult.data ?? []) as Array<{
-    project_id: string;
-    status: string;
-    text: string;
-    answer_text: string | null;
-    created_at: string;
-  }>;
-  const partnerIds = Array.from(
-    new Set(
-      dbProjects.map((project) =>
-        project.owner_device_id === deviceId
-          ? project.worker_device_id
-          : project.owner_device_id,
-      ),
-    ),
-  );
-  const partnersResult = partnerIds.length
-    ? await supabase
-        .from("devices")
-        .select("id,display_name,model_color")
-        .in("id", partnerIds)
-    : { data: [] };
-  const partnerMap = new Map(
-    ((partnersResult.data ?? []) as Array<{
-      id: string;
-      display_name: string;
-      model_color: number;
-    }>).map((partner) => [partner.id, partner]),
-  );
-
-  const projects: ProjectSummary[] = dbProjects.map((project) => {
-    const isOwner = project.owner_device_id === deviceId;
-    const partnerId = isOwner ? project.worker_device_id : project.owner_device_id;
-    const partner = partnerMap.get(partnerId);
-    const rows = projectMessageRows.filter((row) => row.project_id === project.id);
-    const latest = rows[0];
-    return {
-      id: project.id,
-      title: project.title,
-      role: isOwner ? "owner" : "worker",
-      partner_id: partnerId,
-      partner_name: partner?.display_name || (isOwner ? "匿名碳基小模型" : "匿名用户"),
-      partner_color: partner?.model_color ?? 0,
-      unread: isOwner ? project.unread_owner : project.unread_worker,
-      pending_count: rows.filter((row) => row.status === "pending").length,
-      last_text: latest?.answer_text || latest?.text || "还没有消息",
-      updated_at: project.updated_at,
-      status: project.status,
-    };
-  });
+  const inbox = projectsResult.data as Pick<AppState, "projects" | "favorites" | "favoriteCount">;
 
   const blockRows = (blocksResult.data ?? []) as Array<{
     id: string;
@@ -507,7 +436,9 @@ export async function buildAppState(
           ? 0
           : Math.max(12, Math.ceil((waiting * 35) / Math.max(1, onlineWorkers))),
     },
-    projects,
+    projects: inbox.projects,
+    favorites: inbox.favorites,
+    favoriteCount: inbox.favoriteCount,
     notifications: ((notificationsResult.data ?? []) as NotificationRecord[]).map(formatNotification),
     ledger: (ledgerResult.data ?? []) as LedgerRecord[],
     blocks: blockRows.map((row) => ({

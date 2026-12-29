@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getOrCreateDevice } from "@/lib/auth";
+import { getCurrentDevice, getOrCreateDevice } from "@/lib/auth";
 import { ActionError, handleAction } from "@/lib/server/actions";
 
 export const dynamic = "force-dynamic";
@@ -17,9 +17,11 @@ export async function POST(request: NextRequest) {
       body.payload && typeof body.payload === "object"
         ? (body.payload as Record<string, unknown>)
         : {};
-    const device = await getOrCreateDevice();
     const expected = request.headers.get("x-csm-device");
-    if (expected && expected !== device.id) {
+    // An action from a signed-in tab must not create a fresh guest on a
+    // missing cookie, or attach a purchase to a replacement identity.
+    const device = expected ? await getCurrentDevice() : await getOrCreateDevice();
+    if (!device || (expected && expected !== device.id)) {
       return NextResponse.json({ error: "当前身份已切换，请刷新后再操作。" }, { status: 409 });
     }
     const data = await handleAction(body.action, payload, device);

@@ -5,7 +5,7 @@ import type { ReplyPreference } from "@/lib/types";
 import { mediaMode, promptLabel, type Attachment } from "@/lib/messages";
 import type { Act } from "./useActions";
 
-export type ChatDraft = { text: string; preference: ReplyPreference; level: number; file?: Attachment };
+export type ChatDraft = { recipient?: string; text: string; preference: ReplyPreference; level: number; file?: Attachment };
 
 type Entry = {
   draft: ChatDraft;
@@ -40,10 +40,12 @@ export function useChatSession() {
     setSession((s) => ({ ...initial, key: s.key + 1 }));
   }, []);
 
-  const select = useCallback((roomId: string | null, questionId?: string) => {
+  const select = useCallback((roomId: string | null, questionId?: string, recipient?: string | null) => {
     setSession((s) => {
       const entries = { ...s.entries };
       if (roomId === null && !s.roomId) delete entries[start];
+      // Reopening a direct chat must not silently switch the next send to a stranger.
+      if (roomId && recipient && !entries[roomId]) entries[roomId] = { draft: { ...blank, recipient } };
       return { roomId, key: s.key + 1, questionId, entries, localKeys: {} };
     });
   }, []);
@@ -72,7 +74,7 @@ export function useChatSession() {
     const localId = "sending:" + ++serial.current;
     const roomId = session.roomId ?? localId;
     // Preferences and attachments belong to this turn only.
-    const nextDraft: ChatDraft = { text: "", preference: "any", level: draft.level };
+    const nextDraft: ChatDraft = { text: "", preference: "any", level: draft.level, recipient: draft.recipient };
     setSession((s) => {
       const entries = { ...s.entries };
       delete entries[key];
@@ -83,7 +85,7 @@ export function useChatSession() {
     try {
       const result = await act("ask", {
         ...draft.file, text, mode: mediaMode(draft.file), preference: draft.preference,
-        level: draft.level, roomId: session.roomId, newRoom: !session.roomId,
+        level: draft.level, recipient: draft.recipient, roomId: session.roomId, newRoom: !session.roomId,
         context, localId,
       }) as { roomId: string; questionId: string };
       if (scope.current !== epoch) return;

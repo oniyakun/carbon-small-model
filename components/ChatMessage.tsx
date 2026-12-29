@@ -11,7 +11,7 @@ import {
   Copy,
   Flag,
   Ellipsis,
-  FolderPlus,
+  Heart,
   Share2,
   Star,
   ThumbsDown,
@@ -30,7 +30,9 @@ interface ChatMessageProps {
   onRate: (answer: AnswerRecord, value: "up" | "down" | "none") => void;
   onSuper: (answer: AnswerRecord) => void;
   onReport: (question: QuestionRecord, answer: AnswerRecord, blockOnly?: boolean) => void;
-  onProject: (question: QuestionRecord, answer: AnswerRecord) => void;
+  favorite: boolean;
+  recipientName?: string;
+  onFavorite: (answer: AnswerRecord) => void;
   onShare: (question: QuestionRecord, answer: AnswerRecord) => void;
   onCopy: (text: string) => void;
 }
@@ -95,7 +97,9 @@ export const ChatMessage = memo(function ChatMessage({
   onRate,
   onSuper,
   onReport,
-  onProject,
+  favorite,
+  recipientName,
+  onFavorite,
   onShare,
   onCopy,
 }: ChatMessageProps) {
@@ -129,7 +133,7 @@ export const ChatMessage = memo(function ChatMessage({
         {promptCaption(question) && <div className="user-bubble">{promptCaption(question)}</div>}
         <div className="mode-chip">
           {preference && <><span>{preference}</span><span aria-hidden="true">·</span></>}
-          <span>思考强度 · {thinkingLabel(question.thinking_level)}</span>
+          <span>{question.requested_worker_id ? `指定 · ${recipientName ?? "喜欢的小模型"}` : "思考强度 · " + thinkingLabel(question.thinking_level)}</span>
           <span aria-hidden="true">·</span>
           <time dateTime={question.created_at}>{formatTime(question.created_at)}</time>
         </div>
@@ -144,6 +148,14 @@ export const ChatMessage = memo(function ChatMessage({
         >
           <div className="answer-meta">
             <strong>{workerName}</strong>
+            {!answer.is_demo && <motion.button type="button" className="favorite-heart" aria-pressed={favorite}
+              aria-label={`喜欢小模型 ${workerName}`} title={favorite ? "已添加为喜欢的小模型" : "添加为喜欢的小模型"}
+              onClick={() => onFavorite(answer)} whileTap={reduce ? undefined : { scale: .83 }}>
+              <motion.span key={String(favorite)} initial={reduce ? false : { scale: favorite ? .6 : 1 }}
+                animate={{ scale: 1 }} transition={SPRING.snappy}>
+                <Heart size={15} fill={favorite ? "currentColor" : "none"} />
+              </motion.span>
+            </motion.button>}
             {showDemoBadge && <span className="demo-badge">演示</span>}
             {duration && <span>思考了 {duration}</span>}
           </div>
@@ -231,8 +243,8 @@ export const ChatMessage = memo(function ChatMessage({
             {more && (
               <AnchoredPanel anchor={moreButton} label="回答操作" close={() => setMore(false)}>
                 {!answer.is_demo && (
-                  <button onClick={() => { closeMore(); onProject(question, answer); }}>
-                    <FolderPlus size={16} />建立长期项目
+                  <button onClick={() => { closeMore(); onFavorite(answer); }}>
+                    <Heart size={16} fill={favorite ? "currentColor" : "none"} />添加为喜欢的小模型
                   </button>
                 )}
                 <button onClick={() => { closeMore(); onReport(question, answer); }}><Flag size={16} />举报回答</button>
@@ -244,7 +256,7 @@ export const ChatMessage = memo(function ChatMessage({
       ) : question.status === "cancelled" && question.cancelled_at ? (
         <div className="chat-expired">
           <Ban size={15} aria-hidden="true" />
-          <span>已取消回答{question.cancel_refund ? `，已退回 ${question.cancel_refund} 算力` : "，已接题不退算力"}</span>
+          <span>{question.requested_worker_id ? "委托已撤回" : "已取消回答" + (question.cancel_refund ? `，已退回 ${question.cancel_refund} 算力` : "，已接题不退算力")}</span>
         </div>
       ) : question.status === "expired" ? (
         <div className="chat-expired">

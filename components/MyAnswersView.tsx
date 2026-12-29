@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowLeft, ChevronRight, MessageCircle } from "lucide-react";
 import { MODES } from "@/lib/config";
 import type { FollowUp, MyAnswerSummary, NotificationRecord, QuestionRecord } from "@/lib/types";
@@ -69,47 +69,57 @@ function Conversation({ selected, deviceId, onBack, act }: {
       {error ? <p role="alert">{error} <button type="button" className="ghost-btn small"
         onClick={() => { setError(""); setRetry((n) => n + 1); }}>重试</button></p>
         : !turns ? <Loading>正在读取对话…</Loading>
-        : <div className="message-list my-conversation">
-          {turns.map((turn, index) => {
-            const answer = turn.answer;
-            const mine = answer?.worker_device_id === deviceId;
-            const target = turn.id === selected.questionId;
-            const previous = turns[index - 1]?.answer;
-            const followsMine = previous?.worker_device_id === deviceId &&
-              Date.parse(previous.created_at) <= Date.parse(turn.created_at);
-            return (
-              <article key={turn.id} ref={target ? focus : null} className="chat-turn">
-                {followsMine && (
-                  <div className="answer-follow-up" data-target={target}>对方的后续</div>
-                )}
-                <div className="message-user" data-mine="false">
-                  <PromptMedia message={turn} conceal />
-                  {promptCaption(turn) && <div className="user-bubble">{promptCaption(turn)}</div>}
-                  <div className="mode-chip">
-                    {preferenceText(turn, true)} · <time dateTime={turn.created_at}>{formatDate(turn.created_at)}</time>
-                  </div>
-                </div>
-                {answer ? <div className="answer-block" data-mine={mine}>
-                  <div className="answer-meta">
-                    <strong>{mine ? "我的回答" : answer.worker_name}</strong>
-                    <time dateTime={answer.created_at}>{formatDate(answer.created_at)}</time>
-                  </div>
-                  {(answer.text || answer.speech_text) && <p className="answer-text">{answer.text || answer.speech_text}</p>}
-                  {answer.media_locked && <LockedMessage />}
-                  {answer.image_url && <div className="answer-media">
-                    <AnswerImage src={answer.image_url} alt="回答图片" blur={answer.blur} />
-                  </div>}
-                  {answer.audio_url && <div className="chat-audio-card">
-                    <audio controls src={answer.audio_url} preload="metadata" aria-label="语音回答" />
-                  </div>}
-                </div> : <p className="sec-muted-note">{turn.status === "cancelled" ? "提问者已取消" :
-                  turn.status === "expired" ? "问题已结束" : "等待回答"}</p>}
-              </article>
-            );
-          })}
-        </div>}
+        : <WorkerTranscript turns={turns} deviceId={deviceId} focus={focus} targetId={selected.questionId} />}
     </>
   );
+}
+
+export function WorkerTranscript({ turns, deviceId, focus, targetId, replying }: {
+  turns: QuestionRecord[];
+  deviceId: string;
+  focus?: RefObject<HTMLElement | null>;
+  targetId?: string;
+  replying?: string;
+}) {
+  return <div className="message-list my-conversation">
+    {turns.map((turn, index) => {
+      const answer = turn.answer;
+      const mine = answer?.worker_device_id === deviceId;
+      const target = turn.id === targetId;
+      const previous = turns[index - 1]?.answer;
+      const followsMine = previous?.worker_device_id === deviceId &&
+        Date.parse(previous.created_at) <= Date.parse(turn.created_at);
+      return (
+        <article key={turn.id} ref={target ? focus : null} className="chat-turn">
+          {followsMine && (
+            <div className="answer-follow-up" data-target={target}>对方的后续</div>
+          )}
+          <div className="message-user" data-mine="false">
+            <PromptMedia message={turn} conceal />
+            {promptCaption(turn) && <div className="user-bubble">{promptCaption(turn)}</div>}
+            <div className="mode-chip">
+              {preferenceText(turn, true)} · <time dateTime={turn.created_at}>{formatDate(turn.created_at)}</time>
+            </div>
+          </div>
+          {answer ? <div className="answer-block" data-mine={mine}>
+            <div className="answer-meta">
+              <strong>{mine ? "我的回答" : answer.worker_name}</strong>
+              <time dateTime={answer.created_at}>{formatDate(answer.created_at)}</time>
+            </div>
+            {(answer.text || answer.speech_text) && <p className="answer-text">{answer.text || answer.speech_text}</p>}
+            {answer.media_locked && <LockedMessage />}
+            {answer.image_url && <div className="answer-media">
+              <AnswerImage src={answer.image_url} alt="回答图片" blur={answer.blur} />
+            </div>}
+            {answer.audio_url && <div className="chat-audio-card">
+              <audio controls src={answer.audio_url} preload="metadata" aria-label="语音回答" />
+            </div>}
+          </div> : turn.id === replying ? null : <p className="sec-muted-note">{turn.status === "cancelled" ? "提问者已取消" :
+            turn.status === "expired" ? "问题已结束" : "等待回答"}</p>}
+        </article>
+      );
+    })}
+  </div>;
 }
 
 export function MyAnswersView({ deviceId, answered, initialTarget, notifications, act }: {

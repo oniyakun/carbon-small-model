@@ -9,8 +9,8 @@ export type Source = "room" | "project";
 export type Category = "report" | "complaint" | "appeal";
 export type Status = "pending" | "accepted" | "rejected";
 export const caseLabels = { report: "举报", complaint: "投诉与反馈", appeal: "申诉" };
-export const targetLabels = { user: "用户", question: "问题", answer: "回答", project_message: "项目消息" };
-export const sourceLabels = { room: "普通对话", project: "项目对话" };
+export const targetLabels = { user: "用户", question: "问题", answer: "回答", project_message: "委托消息" };
+export const sourceLabels = { room: "普通对话", project: "历史委托对话" };
 export const outcomes = {
   report: ["举报成立", "举报不成立"],
   appeal: ["通过申诉", "驳回申诉"],

@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
 import {
-  ChevronDown, CircleHelp, Coffee, Folder, Inbox, MessagesSquare, MessageSquareText,
+  ChevronDown, CircleHelp, Coffee, Inbox, MessagesSquare, MessageSquareText,
   PanelLeftClose, Search, Settings, SquarePen, Trophy, X,
 } from "lucide-react";
 import { EVOLUTION_TITLES, NAV_LABELS, PRODUCT_NAME } from "@/lib/config";
@@ -15,7 +15,6 @@ export type Role = "ask" | "ans";
 const menu = {
   ask: [
     { view: "ask", label: "新对话", icon: SquarePen },
-    { view: "projects", label: "我发起的项目", icon: Folder },
   ],
   ans: [
     { view: "ans", label: NAV_LABELS.ans, icon: Coffee },
@@ -96,6 +95,7 @@ export function Navigation({ role, go, view, state, roomId, openChat, openProjec
     }
     return [...map.values()].sort((a, b) => b.updated - a.updated);
   }, [state.questions, state.notifications]);
+  const olderChats = state.projects.filter(p => p.role === "owner");
   const jobs = state.projects.filter((p) => p.role === "worker" && p.pending_count && p.status === "active");
   const tasks = jobs.reduce((total, p) => total + p.pending_count, 0);
   const updates = state.notifications.filter((item) => item.kind === "follow_up" && !item.read_at).length;
@@ -136,7 +136,7 @@ export function Navigation({ role, go, view, state, roomId, openChat, openProjec
         {role === "ask" ? (
           <details className="recent-list" open>
             <summary>最近对话 <ChevronDown size={14} /></summary>
-            {rooms.length === 0 && <p className="sidebar-empty">聊过的话题会留在这里</p>}
+            {rooms.length === 0 && !olderChats.length && <p className="sidebar-empty">聊过的话题会留在这里</p>}
             {rooms.map((room) => {
               const current = view === "ask" && roomId === room.id;
               return (
@@ -149,6 +149,13 @@ export function Navigation({ role, go, view, state, roomId, openChat, openProjec
                 </button>
               );
             })}
+            {olderChats.map(chat => (
+              <button type="button" className="drawer-item sidebar-room" key={chat.id}
+                title={chat.title} onClick={() => openProjects(chat.id)}>
+                <span className="truncate">{chat.title}</span>
+                {chat.unread > 0 && <span className="room-unread-dot" role="img" aria-label="有新回复" />}
+              </button>
+            ))}
             {older && <button type="button" className="drawer-item older-rooms" disabled={older.busy} onClick={older.load}>
               {older.busy ? "正在读取…" : "加载更早的对话"}
             </button>}

@@ -101,7 +101,7 @@ function ConversationDetail({ data, focus, move, open }: {
     <div className={s.row}><span className={s.muted}>{sourceLabels[info.source]}{state && " · " + state}</span>
       <Identifier id={info.id} /></div>
     <h2 className={s.title}>{info.title}</h2>
-    {info.project && <p className={s.muted}>所属项目　{info.project}</p>}
+    {info.project && <p className={s.muted}>所属对话　{info.project}</p>}
     <div className={s.messageHead}>
       <span>发起人</span><Person id={info.owner_id} name={info.owner} open={open} />
       <time dateTime={info.created_at}>{date(info.created_at, true)}</time>
@@ -178,7 +178,7 @@ function UserDetail({ data, actions }: { data: Profile; actions: Actions }) {
       <div><dt>最近活跃</dt><dd>{date(data.last_seen, true)}</dd></div>
       <div><dt>提问 / 回答</dt><dd>{count(data.questions)} / {count(data.answered)}</dd></div>
       <div><dt>赞同 / 不赞同</dt><dd>{count(data.likes)} / {count(data.dislikes)}</dd></div>
-      <div><dt>参与项目</dt><dd>{count(data.projects)}</dd></div>
+      <div><dt>历史委托</dt><dd>{count(data.projects)}</dd></div>
       <div><dt>收到举报</dt><dd>{count(data.reports)}</dd></div>
     </dl>
     <button className={s.secondary} onClick={() => actions.navigate(section("conversations", "all", data.id))}>

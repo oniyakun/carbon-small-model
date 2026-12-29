@@ -60,6 +60,7 @@ export interface PromptContent {
 }
 
 export interface QuestionRecord extends PromptContent {
+  requested_worker_id?: string | null;
   id: string;
   room_id: string;
   text: string;
@@ -89,7 +90,16 @@ export interface MyAnswerSummary {
   created_at: string;
 }
 
+export interface FavoriteModel {
+  id: string;
+  name: string;
+  color: number;
+  available: boolean;
+}
+
 export interface ProjectSummary {
+  direct?: boolean;
+  can_send?: boolean;
   id: string;
   title: string;
   role: "owner" | "worker";
@@ -191,6 +201,8 @@ export interface AppState {
     workers: number;
     est_seconds: number;
   };
+  favorites: FavoriteModel[];
+  favoriteCount: number;
   projects: ProjectSummary[];
   notifications: NotificationRecord[];
   ledger: LedgerRecord[];
