@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
-import { motion, useIsPresent, useReducedMotion } from "motion/react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { usePresence, useReducedMotion } from "motion/react";
 import { PRODUCT_NAME } from "@/lib/config";
-import { EASE_OUT } from "@/lib/motion";
+import { continueLine } from "./WelcomeUnderline";
 import styles from "./LaunchScreen.module.css";
 
 // Rounded, individually timed strokes keep the Chinese title independent of
@@ -47,7 +47,7 @@ function Lettering() {
     <svg viewBox="0 0 340 164" className={styles.lettering} aria-hidden="true"
       fill="none" strokeLinecap="round" strokeLinejoin="round">
       <defs>
-        <linearGradient id="launch-ink" x1="0" x2="1">
+        <linearGradient id="launch-ink" gradientUnits="userSpaceOnUse" x1="23" x2="310">
           <stop stopColor="#a592ff" /><stop offset=".6" stopColor="#cfbdff" /><stop offset="1" stopColor="#ffc197" />
         </linearGradient>
       </defs>
@@ -74,18 +74,28 @@ function Lettering() {
           <path className={styles.smile} d="M208.5 17C208.5 28 223.5 28 223.5 17" />
         </g>
       </g>
-      <path className={styles.trail} d={flourish} pathLength="100" strokeWidth="3.2" stroke="url(#launch-ink)" />
-      <path className={styles.tip} d={flourish} pathLength="100" strokeWidth="6" stroke="#ffe0b9" />
+      <path data-ink="" className={styles.trail} d={flourish} pathLength="100" strokeWidth="3.2" stroke="url(#launch-ink)" />
+      <path data-nib="" className={styles.tip} d={flourish} pathLength="100" strokeWidth="6" stroke="#ffe0b9" />
     </svg>
   );
 }
 
 export function LaunchScreen({ error, retry }: { error: string | null; retry: () => Promise<void> }) {
-  const present = useIsPresent();
+  const [present, remove] = usePresence();
+  const screen = useRef<HTMLElement>(null);
   const reduce = useReducedMotion();
   const [reconnecting, setReconnecting] = useState(false);
   const [slow, setSlow] = useState(false);
   const offline = !!error && !reconnecting;
+
+  useLayoutEffect(() => {
+    if (present || !remove) return;
+    if (reduce || !screen.current || document.hidden) {
+      remove();
+      return;
+    }
+    return continueLine(screen.current, remove);
+  }, [present, reduce, remove]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSlow(true), 8000);
@@ -103,9 +113,8 @@ export function LaunchScreen({ error, retry }: { error: string | null; retry: ()
   }
 
   return (
-    <motion.main className={`loading-screen ${styles.screen}`} data-theme="dark"
-      data-offline={offline} inert={!present}
-      initial={false} exit={{ opacity: 0 }} transition={{ duration: reduce ? 0 : .18, ease: EASE_OUT }}>
+    <main ref={screen} className={`loading-screen ${styles.screen}`} data-theme="dark"
+      data-offline={offline} inert={!present}>
       <div className={styles.center}>
         <h1>
           <span className="sr-only">{PRODUCT_NAME} · chathuman.lol</span>
@@ -119,6 +128,6 @@ export function LaunchScreen({ error, retry }: { error: string | null; retry: ()
         </div>
         {offline && <button type="button" className="pill-btn small" onClick={() => void reconnect()}>重新连接</button>}
       </div>
-    </motion.main>
+    </main>
   );
 }

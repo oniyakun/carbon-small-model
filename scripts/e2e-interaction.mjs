@@ -158,6 +158,50 @@ async function launchScreen() {
   console.log("PASS line animation, 5 viewport sizes, reduced motion, connection error and keyboard retry");
 }
 
+// Hold the first state response at a known animation phase. The original
+// launch path should remain the only visible underline until it settles.
+async function connectedUnderline() {
+  const {page,holdRead}=await setup();
+  for (const [width,height,elapsed] of [[1260,812,880],[390,844,2730]]) {
+    await page.setViewportSize({width,height});
+    const request=holdRead();
+    await page.reload({waitUntil:"domcontentloaded"});
+    const release=await request;
+    await page.evaluate(ms=>{
+      const ink=document.querySelector("[data-ink]");
+      for(const animation of ink.ownerSVGElement.getAnimations({subtree:true})) {
+        animation.pause();
+        animation.currentTime=ms;
+      }
+      window.linkMetrics={linked:false,blocked:false,otherStroke:false,error:Infinity};
+      const monitor=()=>{
+        const target=document.querySelector("[data-welcome-line]");
+        const screen=ink.closest(".loading-screen");
+        if(!ink.isConnected) return;
+        if(target && screen?.dataset.linking==="true"){
+          const metrics=window.linkMetrics;
+          metrics.linked=true;
+          metrics.blocked ||= !screen.inert || getComputedStyle(screen).pointerEvents!=="none";
+          metrics.otherStroke ||= getComputedStyle(target).visibility!=="hidden";
+          const end=path=>path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM());
+          const a=end(ink),b=end(target);
+          metrics.error=Math.hypot(a.x-b.x,a.y-b.y);
+        }
+        requestAnimationFrame(monitor);
+      };
+      requestAnimationFrame(monitor);
+    },elapsed);
+    await release();
+    await expect(page.locator(".chat-view")).toBeVisible();
+    await expect(page.locator(".loading-screen")).toHaveCount(0);
+    const metrics=await page.evaluate(()=>window.linkMetrics);
+    assert(metrics.linked && !metrics.blocked && !metrics.otherStroke && metrics.error<1,
+      "underline at "+width+"px "+JSON.stringify(metrics));
+    await expect(page.locator("[data-welcome-line]")).toBeVisible();
+  }
+  console.log("PASS one continuous stroke on desktop and mobile, no duplicate or blocking overlay");
+}
+
 async function chat() {
   const { page, state, next, button } = await setup();
   const input = page.getByRole("textbox", { name: "输入问题" });
@@ -969,7 +1013,7 @@ async function backgroundAlerts() {
 }
 
 try {
-  const checks = await Promise.allSettled([launchScreen(), chat(), desk(), worker(), pastedDraft(), projects(), favoriteFlow(), commissionFlow(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts(), cancelAssignedAndReadReply()]);
+  const checks = await Promise.allSettled([launchScreen(), connectedUnderline(), chat(), desk(), worker(), pastedDraft(), projects(), favoriteFlow(), commissionFlow(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts(), cancelAssignedAndReadReply()]);
   for (const check of checks) if (check.status === "rejected") errors.push(check.reason);
   if (errors.length) throw new AggregateError(errors, "Interaction checks failed");
 } finally {

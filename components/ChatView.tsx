@@ -30,6 +30,7 @@ import type { Change } from "@/lib/optimistic";
 import { motion, useReducedMotion } from "motion/react";
 import { SPRING, pageTransition } from "@/lib/motion";
 import { ModelPicker } from "./ModelPicker";
+import { WelcomeUnderline } from "./WelcomeUnderline";
 import { ThinkingControl } from "./ThinkingControl";
 import { AttachmentPreview, MediaButtons, MessageTextarea, PreferencePicker } from "./MessageTools";
 import { mediaMode, promptCaption, promptLabel } from "@/lib/messages";
@@ -655,10 +656,7 @@ export function ChatView({
         {!hasTurns && (
           <motion.div className="chat-welcome" initial={reduce ? false : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }} transition={pageTransition}>
-            <h1>今天想问<span className="human-note">人类<svg aria-hidden viewBox="0 0 68 10">
-              <motion.path d="M2 7 Q27 -1 66 4" initial={{ pathLength: reduce ? 1 : 0 }}
-                animate={{ pathLength: 1 }} transition={{ duration: .5, delay: .18 }} />
-            </svg></span>什么？</h1>
+            <h1>今天想问<span className="human-note">人类<WelcomeUnderline /></span>什么？</h1>
           </motion.div>
         )}
         {showLatest && hasTurns && (

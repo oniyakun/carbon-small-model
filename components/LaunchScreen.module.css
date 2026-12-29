@@ -10,7 +10,28 @@
   overflow-y: auto;
 }
 
-.screen[inert] { pointer-events: none; }
+.screen[inert] {
+  pointer-events: none;
+  overflow: hidden;
+  background-color: transparent;
+  transition: background-color .2s var(--ease-out);
+}
+.screen[inert] :is(.trail, .tip) { animation-play-state: paused; }
+.screen[inert] :is(.lettering > g, .status, button),
+.screen[inert]:not([data-linking]) :is(.trail, .tip) {
+  opacity: 0;
+  transition: opacity .18s var(--ease-out);
+}
+.screen[data-linking] stop {
+  stop-color: var(--iris);
+  transition: stop-color .34s .16s ease;
+}
+.screen[data-linking] {
+  transition-duration: .32s;
+}
+.screen[data-linking] .lettering > g {
+  transition: opacity .24s ease;
+}
 .center {
   margin: auto;
   padding-bottom: 2dvh;
