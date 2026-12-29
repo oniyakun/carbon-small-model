@@ -119,6 +119,45 @@ async function setup(width = 1280, task = false, realtime = null) {
   return { state, page, next, button, holdRead };
 }
 
+async function launchScreen() {
+  const {page, state} = await setup();
+  let resolveRead;
+  let reads = 0;
+  await page.route("**/api/state", async route => {
+    reads++;
+    const result = await new Promise(resolve => { resolveRead = resolve; });
+    await route.fulfill(result);
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  const screen = page.locator(".loading-screen");
+  await expect(screen.getByRole("heading", {name:"能工智人 · chathuman.lol"})).toBeVisible();
+  await expect(screen.getByRole("status")).toHaveText("正在准备你的对话");
+  await expect.poll(() => reads).toBe(1);
+  const animatedParts = () => screen.locator("svg").evaluate(el => el.getAnimations({subtree:true}).length);
+  assert(await animatedParts() > 0);
+  for (const [width, height] of [[1440,900],[820,476],[390,844],[320,568],[568,244]]) {
+    await page.setViewportSize({width,height});
+    const box = await screen.locator("svg").boundingBox();
+    assert(box && Math.abs(box.x+box.width/2-width/2) < 2 &&
+      Math.abs(box.y+box.height/2-height*.49) < 2, "off-center title at " + width + "x" + height);
+  }
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await expect.poll(animatedParts).toBe(0);
+  resolveRead({status:503,json:{error:"offline"}});
+  const retry=screen.getByRole("button",{name:"重新连接"});
+  await expect(retry).toBeVisible();
+  await expect(retry).toBeInViewport();
+  await retry.press("Enter");
+  await expect.poll(() => reads).toBe(2);
+  await expect(screen.getByRole("status")).toHaveText("正在重新连接…");
+  await expect(retry).toHaveCount(0);
+  resolveRead({json:state});
+  await expect(page.locator(".chat-view")).toBeVisible();
+  await expect(screen).toHaveCount(0);
+  assert.equal(reads,2);
+  console.log("PASS line animation, 5 viewport sizes, reduced motion, connection error and keyboard retry");
+}
+
 async function chat() {
   const { page, state, next, button } = await setup();
   const input = page.getByRole("textbox", { name: "输入问题" });
@@ -509,10 +548,12 @@ function sampleHistory() {
 
 async function side(locator, container, right) {
   await expect(locator).toBeVisible();
-  const outer = await container.boundingBox();
-  const inner = await locator.boundingBox();
-  const offset = right ? outer.x + outer.width - inner.x - inner.width : inner.x - outer.x;
-  assert(Math.abs(offset) <= 4, "incorrect message alignment " + offset);
+  // Measure after the sidebar has finished adapting to a viewport change.
+  await expect.poll(async () => {
+    const [outer, inner] = await Promise.all([container.boundingBox(), locator.boundingBox()]);
+    if (!outer || !inner) return Infinity;
+    return Math.abs(right ? outer.x + outer.width - inner.x - inner.width : inner.x - outer.x);
+  }).toBeLessThanOrEqual(4);
 }
 
 async function checkReplyBubble(other, mine, question) {
@@ -673,8 +714,8 @@ async function pastedDraft() {
   console.log("PASS paste compression, plain text, invalid/duplicate files, age gate, restrictions, rollback and room switching");
 }
 
-async function imageFile(page, button) {
-  await button("添加图片或画一张").last().click();
+async function imageFile(page, button, composer = page.locator(".chat-view")) {
+  await composer.getByRole("button", {name:"添加图片或画一张", exact:true}).click();
   const picker = page.getByLabel("拍摄或选择图片",{exact:true});
   await picker.setInputFiles({name:"fake.png",mimeType:"image/png",buffer:Buffer.from("invalid media")});
   await expect(page.locator(".attachment-error")).toBeVisible();
@@ -840,7 +881,7 @@ async function workerMedia() {
   await checkReplyBubble(thread.locator('.task-thread-answer[data-mine="false"] p'),
     thread.locator('.task-thread-answer[data-mine="true"] p'),thread.locator('blockquote'));
   await expect(page.locator(".task-mode")).toContainText("对方想收到语音回复");
-  await imageFile(page,button);
+  await imageFile(page,button,page.locator(".task-window"));
   await button("发送回答").click();
   const sent=await next("answer");
   assert.match(sent.payload.imageDataUrl,/^data:image\/jpeg/);
@@ -928,7 +969,7 @@ async function backgroundAlerts() {
 }
 
 try {
-  const checks = await Promise.allSettled([chat(), desk(), worker(), pastedDraft(), projects(), favoriteFlow(), commissionFlow(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts(), cancelAssignedAndReadReply()]);
+  const checks = await Promise.allSettled([launchScreen(), chat(), desk(), worker(), pastedDraft(), projects(), favoriteFlow(), commissionFlow(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts(), cancelAssignedAndReadReply()]);
   for (const check of checks) if (check.status === "rejected") errors.push(check.reason);
   if (errors.length) throw new AggregateError(errors, "Interaction checks failed");
 } finally {

@@ -7,6 +7,7 @@ import {
   ArrowLeft, Bell, Menu, Minimize2, PanelLeftOpen, SquarePen, Zap,
 } from "lucide-react";
 import { ChatView } from "./ChatView";
+import { LaunchScreen } from "./LaunchScreen";
 import { useActions } from "./useActions";
 import { useLiveCounts } from "./useLiveCounts";
 import { useQuestionClock } from "./useQuestionClock";
@@ -477,29 +478,13 @@ export function AppShell() {
     setNameDismissed(true);
   };
 
-  if (!state || !gatesReady) {
-    return (
-      <div className="loading-screen" data-theme="dark">
-        <div className="loading-lockup" role="status" aria-live="polite">
-          <div className="loading-wordmark">{PRODUCT_NAME}</div>
-          {fatal ? (
-            <>
-              <strong className="loading-error-title">暂时无法连接</strong>
-              <span className="loading-error-detail">{fatal}</span>
-              <button className="pill-btn small" onClick={() => void refresh()}>
-                重新连接
-              </button>
-            </>
-          ) : (
-            <>
-              <div className="loading-track" aria-hidden="true"><i /></div>
-              <span className="loading-caption">正在准备你的对话</span>
-            </>
-          )}
-        </div>
-      </div>
-    );
-  }
+  const loading = !state || !gatesReady;
+  const launch = (
+    <AnimatePresence initial={false}>
+      {loading && <LaunchScreen key="launch" error={fatal} retry={refresh} />}
+    </AnimatePresence>
+  );
+  if (loading) return launch;
 
   const unread = state.notifications.filter((item) => !item.read_at).length;
   const currentJob = state.worker.current_question;
@@ -519,7 +504,8 @@ export function AppShell() {
       close={() => drawerOpen ? setDrawerOpen(false) : setSidebarCollapsed(true)} />
   );
 
-  return (
+  return <>
+    {launch}
     <div className={cn("app-shell", sidebarCollapsed && "sidebar-collapsed")} data-theme="dark" data-role={role}>
       <div className="desktop-sidebar">{!drawerOpen && sidebar}</div>
       {drawerOpen && (
@@ -749,5 +735,5 @@ export function AppShell() {
 
       <ToastStack items={toasts} onDismiss={dismissToast} />
     </div>
-  );
+  </>;
 }

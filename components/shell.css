@@ -1,11 +1,9 @@
-.app-shell, .loading-screen {
+.app-shell {
   position: fixed;
   inset: 0;
   height: var(--app-height,100dvh);
   overflow: hidden;
   background: var(--bg);
-}
-.app-shell {
   --sidebar-width: 252px;
   --accent: var(--iris);
   display: grid;
@@ -249,14 +247,6 @@ dialog.mobile-navigation[open] { padding: 0; justify-items: start; }
   .drawer .role-switch { margin-block: 2px; }
 }
 
-.loading-screen { display: grid; place-items: center; }
-.loading-lockup { display: grid; justify-items: center; width: min(320px, 90%); gap: 12px; color: var(--mute); text-align: center; }
-.loading-wordmark { font-size: 22px; font-weight: 600; color: var(--ink); }
-.loading-track { width: 96px; height: 2px; overflow: hidden; border-radius: 4px; background: var(--line); }
-.loading-track i { display: block; height: 100%; width: 40%; background: var(--mute); animation: sweep 1.6s ease-in-out infinite; }
-@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
-.loading-caption, .loading-error-detail { font-size: 13px; overflow-wrap: anywhere; }
-.loading-error-title { color: var(--ink); }
 .gate-submit { width: 100%; margin-top: 22px; min-height: 42px; }
 .rules-list { padding-left: 20px; margin: 0; color: var(--mute); }
 .rules-list li + li { margin-top: 9px; }
