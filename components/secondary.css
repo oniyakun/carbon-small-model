@@ -1466,6 +1466,13 @@
 .my-answer-turn img { max-width: min(100%, 440px); border-radius: 12px; margin-bottom: 12px; }
 .my-answer-turn audio { max-width: 100%; }
 
+.my-answers-page .my-conversation {
+  width: 100%;
+  max-width: 748px;
+  margin: 28px auto 0;
+  gap: 30px;
+}
+
 @media (max-width: 760px) {
   .token-page .sec-token-grid {
     grid-template-columns: 1fr;

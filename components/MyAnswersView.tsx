@@ -64,16 +64,21 @@ export function MyAnswersView() {
         <button className="ghost-btn small" onClick={() => { setSelected(null); setTurns(null); }}><ArrowLeft size={15} /> 返回我的回答</button>
         <h1>对话记录</h1>
         <p className="my-answers-hint">这条回答所在对话的完整记录。</p>
-        {turns?.map((turn) => <section key={turn.id} className="my-answer-turn">
-          <div className="my-answer-speaker">提问者</div>
-          <p>{turn.text}</p>
-          {turn.answer && <>
-            <div className="my-answer-speaker">{turn.answer.id === selected.answer_id ? "我的回答" : turn.answer.worker_name}</div>
-            <p>{turn.answer.text || turn.answer.speech_text}</p>
-            {turn.answer.image_url && <img src={turn.answer.image_url} alt="回答图片" />}
-            {turn.answer.audio_url && <audio controls src={turn.answer.audio_url} preload="metadata" />}
-          </>}
-        </section>)}
+        <div className="message-list my-conversation">
+          {turns?.map((turn) => <article key={turn.id} className="chat-turn">
+            <div className="message-user">
+              <div className="user-bubble">{turn.text}</div>
+            </div>
+            {turn.answer && <div className="answer-block">
+              <div className="answer-meta">
+                <strong>{turn.answer.id === selected.answer_id ? "我的回答" : turn.answer.worker_name}</strong>
+              </div>
+              {(turn.answer.text || turn.answer.speech_text) && <p className="answer-text">{turn.answer.text || turn.answer.speech_text}</p>}
+              {turn.answer.image_url && <div className="answer-media"><img src={turn.answer.image_url} alt="回答图片" /></div>}
+              {turn.answer.audio_url && <div className="chat-audio-card"><audio controls src={turn.answer.audio_url} preload="metadata" /></div>}
+            </div>}
+          </article>)}
+        </div>
       </> : <>
         <h1>我的回答</h1>
         <p className="my-answers-hint">查看你作为碳基小模型完成的回答和对话记录。</p>

@@ -1287,6 +1287,8 @@ const ledgerLabels: Record<string, string> = {
   signup_bonus: "新模型启动算力",
 };
 
+const EVOLUTION_TITLES = ["早期人族", "南方古猿", "能人", "直立人", "海德堡人", "尼安德特人", "智人"];
+
 export function TokenView({
   state,
   act,
@@ -1336,8 +1338,8 @@ export function TokenView({
         <section className="card sec-panel">
           <div className="sec-panel-title">
             <div>
-              <h2>碳基资历</h2>
-              <p>解锁文字资历称号，不影响回答能力。</p>
+              <h2>演化称号</h2>
+              <p>解锁并切换称号，展示个人资历。</p>
             </div>
             <Palette size={20} />
           </div>
@@ -1356,12 +1358,12 @@ export function TokenView({
                       `color:${color.level}`,
                       "set_model_color",
                       { color: color.level },
-                      `已切换为「${color.name}」`,
+                      `已切换为「${EVOLUTION_TITLES[color.level]}」`,
                     )
                   }
                 >
                   <span className="token-swatch" style={{ background: `linear-gradient(135deg, ${color.colors.join(", ")})` }} aria-hidden="true" />
-                  <strong>{color.name}</strong>
+                  <strong>{EVOLUTION_TITLES[color.level]}</strong>
                   <small>
                     {active
                       ? "正在使用"
@@ -1376,7 +1378,7 @@ export function TokenView({
           {nextColor ? (
             <div className="sec-upgrade-row">
               <div>
-                <strong>下一档：{nextColor.name}</strong>
+                <strong>下一档：{EVOLUTION_TITLES[nextColor.level]}</strong>
                 <span>解锁还需 {nextColor.price} 算力</span>
               </div>
               <button
@@ -1388,7 +1390,7 @@ export function TokenView({
                     "upgrade",
                     "upgrade_model",
                     {},
-                    `已解锁「${nextColor.name}」`,
+                    `已解锁「${EVOLUTION_TITLES[nextColor.level]}」`,
                   )
                 }
               >
@@ -1402,7 +1404,7 @@ export function TokenView({
             </div>
           ) : (
             <div className="sec-all-unlocked">
-              <Check size={16} /> 七档碳基资历已全部解锁
+              <Check size={16} /> 演化纪事已全部解锁
             </div>
           )}
         </section>
