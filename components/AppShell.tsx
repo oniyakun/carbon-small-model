@@ -11,6 +11,9 @@ import { useActions } from "./useActions";
 import { useLiveCounts } from "./useLiveCounts";
 import { useQuestionClock } from "./useQuestionClock";
 import { useChatSession } from "./useChatSession";
+import { useChatArchive } from "./useChatArchive";
+import { AccountDialog, type AccountMode } from "./AccountDialog";
+import { HelpGuide, QuickGuide } from "./HelpGuide";
 import { useProjectDrafts } from "./ProjectsView";
 import { WorkerView } from "./WorkerView";
 import {
@@ -55,6 +58,7 @@ function isView(value: string): value is ViewName {
     "notifications",
     "search",
     "settings",
+    "help",
     "tokens",
   ].includes(value);
 }
@@ -69,6 +73,7 @@ export function AppShell() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [gate, setGate] = useState<Gate>(null);
+  const [accountDialog, setAccountDialog] = useState<AccountMode | null>(null);
   const [ageChecked, setAgeChecked] = useState(false);
   const [rulesChecked, setRulesChecked] = useState(false);
   const [gatesReady, setGatesReady] = useState(false);
@@ -119,6 +124,7 @@ export function AppShell() {
       setNotificationTarget(null);
       setFollowUpTarget(null);
       setInitialName("");
+      setAccountDialog(null);
     }
     stateRef.current = next;
     setSnapshot(next);
@@ -191,7 +197,7 @@ export function AppShell() {
   const local = useQuestionClock(optimistic, refresh);
   const listening = pageVisible || !!local?.worker.online;
   const online = useLiveCounts(snapshot, local, listening);
-  const state = local && online ? { ...local, online } : local;
+  const { state, older } = useChatArchive(local && online ? { ...local, online } : local, act);
   const deviceId = state?.device.id;
   const workerOnline = Boolean(state?.worker.online);
   const workerAvailable = workerOnline && !state?.worker.current_question;
@@ -319,7 +325,20 @@ export function AppShell() {
     };
   }, []);
 
-  const needsName = Boolean(state && gatesReady && !gate && !state.device.display_name && !nameDismissed);
+  useEffect(() => {
+    const syncIdentity = (event: StorageEvent) => {
+      if (event.key === "csm_account_change") window.location.reload();
+    };
+    const message = sessionStorage.getItem("csm_account_notice");
+    if (message) {
+      sessionStorage.removeItem("csm_account_notice");
+      queueMicrotask(() => notify(message));
+    }
+    window.addEventListener("storage", syncIdentity);
+    return () => window.removeEventListener("storage", syncIdentity);
+  }, [notify]);
+
+  const needsName = Boolean(state && gatesReady && !gate && !accountDialog && !state.device.display_name && !nameDismissed);
   const revealEligible = Boolean(!pending.length && gatesReady && !gate && !needsName && !taskOpen && state && !state.device.revealed &&
     state.device.credits === 0 && (state.device.stats_answered > 0 ||
       state.questions.some((question) => question.answer)));
@@ -472,9 +491,15 @@ export function AppShell() {
   const handingIn = pending.some((change) =>
     change.action === "answer" || change.action === "skip_job" || change.action === "report_question" ||
     (change.action === "toggle_worker" && !change.payload.online && currentJob));
-  const showTask = Boolean(currentJob && taskOpen && !gate && !needsName && !handingIn);
+  const showTask = Boolean(currentJob && taskOpen && !gate && !needsName && !accountDialog && !handingIn);
+  const openAccount = (mode: AccountMode) => {
+    if (pending.length) return notify("还有操作正在保存，请稍后再试。", "error");
+    setDrawerOpen(false);
+    setAccountDialog(mode);
+  };
   const sidebar = (
     <Navigation state={state} roomId={chatSession.roomId} role={role} view={view} go={go}
+      older={older} onAccount={() => openAccount("register")}
       openChat={openChat} openProjects={openProjects} mobile={drawerOpen}
       close={() => drawerOpen ? setDrawerOpen(false) : setSidebarCollapsed(true)} />
   );
@@ -563,6 +588,7 @@ export function AppShell() {
           view === "notifications" ||
           view === "search" ||
           view === "settings" ||
+          view === "help" ||
           view === "tokens") && (
           <div className="view-scroll" key={state.device.id}>
             {view === "history" && (
@@ -613,8 +639,11 @@ export function AppShell() {
                 state={state}
                 act={act}
                 notify={notify}
+                onOpen={openAccount}
+                onRefresh={refresh}
               />
             )}
+            {view === "help" && <div className="view-page"><HelpGuide /></div>}
             {view === "tokens" && (
               <TokenView state={state} act={act} notify={notify} />
             )}
@@ -641,9 +670,13 @@ export function AppShell() {
         </DialogSurface>
       )}
 
+      {accountDialog && !gate && !state.device.account &&
+        <AccountDialog initial={accountDialog} state={state} onClose={() => setAccountDialog(null)} />}
       <Modal open={gate === "age"} title={`欢迎来到${PRODUCT_NAME}`}
         onClose={() => undefined} dismissible={false} className="gate-modal">
-        <p>这里的「碳基小模型」都是和你一样的真人。选「我来问」找人聊聊，选「我来答」就能上班赚算力。</p>
+        <p className="guide-intro">这里的碳基小模型都是真人，偶尔也会打个盹。</p>
+        <QuickGuide />
+        <Link className="guide-learn" href="/help" target="_blank" rel="noreferrer">查看完整使用帮助 ↗</Link>
         <label className="check-row">
           <input type="checkbox" checked={ageChecked} onChange={(event) => setAgeChecked(event.target.checked)} />
           <span>我已满 13 周岁，并同意<Link href="/terms" target="_blank" rel="noreferrer">《使用条款与隐私政策》</Link></span>
@@ -679,6 +712,8 @@ export function AppShell() {
             </button>
           </div>
         </form>
+        {!state.device.account && <button type="button" className="account-access" disabled={savingName}
+          onClick={() => openAccount("login")}>已有账号？直接登录</button>}
       </Modal>
 
       <Modal open={revealOpen && !showTask && !needsName && !gate} onClose={() => setRevealOpen(false)}

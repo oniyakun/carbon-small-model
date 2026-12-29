@@ -2,6 +2,7 @@ import type { Mode } from "./config";
 
 export interface DeviceRow {
   id: string;
+  account?: { emailHint: string; reminders: boolean; registeredAt: string };
   display_name: string;
   credits: number;
   mode: string;
@@ -179,6 +180,7 @@ export interface AppState {
     context: QuestionRecord[];
   };
   questions: QuestionRecord[];
+  moreQuestions?: boolean;
   room_id: string | null;
   queue: {
     waiting: number;
@@ -197,6 +199,8 @@ export interface AppState {
   features: {
     reports: boolean;
     ads: boolean;
+    mail?: boolean;
+    registration?: boolean;
   };
 }
 
@@ -220,4 +224,5 @@ export type ViewName =
   | "notifications"
   | "search"
   | "settings"
+  | "help"
   | "tokens";

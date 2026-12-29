@@ -5,6 +5,6 @@ import { usePathname } from "next/navigation";
 
 export function SiteAnalytics() {
   const path = usePathname();
-  if (path === "/admin" || path.startsWith("/admin/")) return null;
+  if (path === "/admin" || path.startsWith("/admin/") || path === "/unsubscribe") return null;
   return <Analytics />;
 }

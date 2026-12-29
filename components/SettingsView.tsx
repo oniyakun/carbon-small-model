@@ -6,6 +6,7 @@ import { PRICES, PRODUCT_NAME } from "@/lib/config";
 import { ago } from "@/lib/utils";
 import { prepareJobSound, releaseJobSound } from "@/lib/job-alert";
 import { ConfirmDialog, PageIntro, usePageAction, type PageProps } from "./SecondaryUi";
+import { AccountSettings, type AccountMode } from "./AccountDialog";
 
 function readStoredPreference<T extends string>(key: string, allowed: readonly T[]) {
   if (typeof window === "undefined") return null;
@@ -55,7 +56,9 @@ function ToggleRow({
 
 type SettingsDialog = "adult" | "rename" | "renew" | "login" | "logout" | "erase";
 
-export function SettingsView({ state, act, notify }: PageProps) {
+export function SettingsView({ state, act, notify, onOpen, onRefresh }: PageProps & {
+  onOpen: (mode: AccountMode) => void; onRefresh: () => Promise<void>;
+}) {
   const { device } = state;
   const { busy, run } = usePageAction({ act, notify });
   const [dialog, setDialog] = useState<SettingsDialog | null>(null);
@@ -176,7 +179,8 @@ export function SettingsView({ state, act, notify }: PageProps) {
     },
     erase: {
       title: "永久清空个人数据？",
-      text: "将删除当前身份的对话、项目、通知、评分和屏蔽设置，清零算力并重置昵称和称号。此操作无法撤销。",
+      text: "将清除当前身份的提问、项目、通知、评分和屏蔽设置，清零算力并重置昵称和称号。" +
+        (device.account ? "此操作会影响所有已登录设备，不会注销邮箱账号。" : "") + "此操作无法撤销。",
       label: "永久清空",
       submit: async () => {
         if (await run("erase_all", {}, "已清空个人数据")) {
@@ -191,6 +195,7 @@ export function SettingsView({ state, act, notify }: PageProps) {
   return (
     <section className="view-page sec-page sec-settings">
       <PageIntro title="设置" />
+      <AccountSettings state={state} notify={notify} onOpen={onOpen} onRefresh={onRefresh} />
       <section className="sec-panel">
         <h2>碳基小模型档案</h2>
         <div className="sec-setting-row sec-form-row">
@@ -229,12 +234,12 @@ export function SettingsView({ state, act, notify }: PageProps) {
 
       <section className="sec-panel">
         <h2>设备偏好</h2>
-          <ToggleRow title="接单提示音" description="来题时响一声。关掉声音，后台标签页仍会闪动提醒。"
+        <ToggleRow title="接单提示音" description="来题时响一声。关掉声音，后台标签页仍会闪动提醒。"
           checked={sound} onChange={(next) => {
             setSound(next);
             window.localStorage.setItem("carbon-sound", next ? "on" : "off");
-              if (next) prepareJobSound();
-              else releaseJobSound();
+            if (next) prepareJobSound();
+            else releaseJobSound();
           }} />
         <ToggleRow title="接单振动" description="仅在支持振动的设备上生效。"
           checked={vibration} onChange={(next) => {
@@ -249,8 +254,8 @@ export function SettingsView({ state, act, notify }: PageProps) {
         </div>
       </section>
 
-      <section className="sec-panel">
-        <h2>身份与转移码</h2>
+      {!device.account && <section className="sec-panel">
+        <h2>访客转移码</h2>
         <div className="sec-setting-row sec-form-row">
           <div>
             <strong>当前转移码</strong>
@@ -290,7 +295,7 @@ export function SettingsView({ state, act, notify }: PageProps) {
           <button type="button" className="ghost-btn small" disabled={!!busy}
             onClick={() => setDialog("logout")}>退出此身份</button>
         </div>}
-      </section>
+      </section>}
 
       <section className="sec-panel">
         <h2>屏蔽设置</h2>

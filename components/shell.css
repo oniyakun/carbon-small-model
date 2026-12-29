@@ -171,6 +171,26 @@
 .drawer-identity { display: grid; gap: 1px; }
 .drawer-identity small { font-size: 12px; color: var(--mute); font-weight: 400; }
 .drawer-user svg { color: var(--mute); }
+.drawer-signin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #ffffff25;
+  width: calc(100% - 12px);
+  margin: 1px 6px 7px;
+  min-height: 36px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.drawer-signin:hover { background: var(--hov); }
+.drawer-resources { display: flex; align-items: center; justify-content: space-between; padding-left: 12px; gap: 10px; }
+.drawer-resources button { display: inline-flex; align-items: center; min-height: 32px; gap: 6px; font-size: 12px; color: var(--mute); }
+.drawer-resources button:hover { color: var(--ink); }
+.drawer .older-rooms { font-size: 13px; color: var(--mute); }
+.account-access { display: block; color: var(--iris); font-size: 13px; margin: 16px auto 0; min-height: 26px; }
+.gate-modal .guide-intro { margin-bottom: 20px; }
+.gate-modal .guide-learn { display: inline-flex; font-size: 13px; color: var(--iris); text-decoration: none; margin-top: 14px; }
 .drawer-footer a {
   display: inline-block; margin-inline: 12px;
   color: var(--faint); text-decoration: none; font-size: 12px; padding: 3px 0;

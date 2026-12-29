@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
 import {
-  ChevronDown, Coffee, Folder, Inbox, MessagesSquare, MessageSquareText,
+  ChevronDown, CircleHelp, Coffee, Folder, Inbox, MessagesSquare, MessageSquareText,
   PanelLeftClose, Search, Settings, SquarePen, Trophy, X,
 } from "lucide-react";
 import { EVOLUTION_TITLES, NAV_LABELS, PRODUCT_NAME } from "@/lib/config";
@@ -65,7 +65,7 @@ export function RoleSwitch({ role, go, compact = false }: RoleProps & { compact?
   );
 }
 
-export function Navigation({ role, go, view, state, roomId, openChat, openProjects, mobile, close }: RoleProps & {
+export function Navigation({ role, go, view, state, roomId, openChat, openProjects, mobile, close, onAccount, older }: RoleProps & {
   view: ViewName;
   state: AppState;
   roomId: string | null;
@@ -73,6 +73,8 @@ export function Navigation({ role, go, view, state, roomId, openChat, openProjec
   openProjects: (id: string) => void;
   mobile: boolean;
   close: () => void;
+  onAccount: () => void;
+  older?: { busy: boolean; load: () => void };
 }) {
   const reduce = useReducedMotion();
   const rooms = useMemo(() => {
@@ -133,6 +135,9 @@ export function Navigation({ role, go, view, state, roomId, openChat, openProjec
                 </button>
               );
             })}
+            {older && <button type="button" className="drawer-item older-rooms" disabled={older.busy} onClick={older.load}>
+              {older.busy ? "正在读取…" : "加载更早的对话"}
+            </button>}
           </details>
         ) : jobs.length > 0 && (
           <details className="recent-list" open>
@@ -149,6 +154,7 @@ export function Navigation({ role, go, view, state, roomId, openChat, openProjec
       </motion.div>
       <LiveCounts {...state.online} />
       <footer className="drawer-footer">
+        {!state.device.account && <button type="button" className="drawer-signin" onClick={onAccount}>登录 / 注册</button>}
         <button className={cn("drawer-user", view === "settings" && "active")} onClick={() => go("settings")} aria-label="设置" title="设置">
           <span className="drawer-identity">
             <span className="truncate">{state.device.display_name || "匿名用户"}</span>
@@ -156,7 +162,10 @@ export function Navigation({ role, go, view, state, roomId, openChat, openProjec
           </span>
           <Settings size={18} />
         </button>
-        <Link href="/terms">使用条款与隐私</Link>
+        <div className="drawer-resources">
+          <button type="button" onClick={() => go("help")}><CircleHelp size={14} />使用帮助</button>
+          <Link href="/terms">条款与隐私</Link>
+        </div>
       </footer>
     </aside>
   );

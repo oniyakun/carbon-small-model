@@ -29,10 +29,10 @@ function actionCost(action: string, p: Payload, state: AppState) {
   }
 }
 
-async function post(action: string, payload: Payload) {
+async function post(action: string, payload: Payload, deviceId: string) {
   const response = await fetch("/api/action", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-CSM-Device": deviceId },
     body: JSON.stringify({ action, payload }),
     signal: AbortSignal.timeout(45_000),
   });
@@ -67,7 +67,7 @@ export function useActions({
     const current = latest.current;
     if (!current) throw new Error("正在连接，请稍后再试");
     const { localId, ...payload } = input;
-    const read = action === "ranking" || action === "project_get" || action === "create_share";
+    const read = action === "ranking" || action === "project_get" || action === "create_share" || action === "older_questions";
     const key = mutationKey(action, input);
     const prev = lanes.current.get(key);
     const identity = ["login_code", "logout_code", "erase_all"].includes(action);
@@ -92,11 +92,11 @@ export function useActions({
     }
     // Preserve intent order for the same control only. Other controls stay interactive.
     const send = () => {
-      if (action !== "ask" || !payload.sourceQuestionId) return post(action, payload);
+      if (action !== "ask" || !payload.sourceQuestionId) return post(action, payload, current.device.id);
       const retry = { ...payload };
       delete retry.imageDataUrl;
       delete retry.audioDataUrl;
-      return post(action, retry);
+      return post(action, retry, current.device.id);
     };
     const request = prev ? prev.then(send, send) : send();
     if (!read) lanes.current.set(key, request);

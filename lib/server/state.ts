@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { PUBLIC_DEVICE_COLUMNS } from "../auth";
 import { broadcastRefresh } from "../realtime";
 import { createAdminClient } from "../supabase/admin";
+import { mailReady, verificationReady } from "./mail";
 import type {
   AnswerRecord,
   AppState,
@@ -152,6 +153,35 @@ export function toQuestionRecord(
   };
 }
 
+export async function olderQuestions(db: SupabaseClient, viewer: DeviceRow, cursor: string) {
+  const { data: anchor } = await db.from("questions").select("id,created_at")
+    .eq("device_id", viewer.id).eq("id", cursor).maybeSingle().throwOnError();
+  if (!anchor) return { questions: [], more: false };
+  const { data } = await db.from("questions").select("*").eq("device_id", viewer.id)
+    .or(`created_at.lt.${anchor.created_at},and(created_at.eq.${anchor.created_at},id.lt.${anchor.id})`)
+    .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(61).throwOnError();
+  const records = (data ?? []).slice(0, 60) as DbQuestion[];
+  if (!records.length) return { questions: [], more: false };
+  const { data: raw } = await db.from("answers").select("*").in("question_id", records.map(q => q.id)).throwOnError();
+  const answers = (raw ?? []) as DbAnswer[];
+  const byQuestion = new Map<string, AnswerRecord>();
+  if (answers.length) {
+    const [workers, ratings] = await Promise.all([
+      db.from("devices").select("id,display_name,model_color,model_level")
+        .in("id", [...new Set(answers.map(a => a.worker_device_id))]).throwOnError(),
+      db.from("ratings").select("answer_id,device_id,value,super_count")
+        .in("answer_id", answers.map(a => a.id)).throwOnError(),
+    ]);
+    const workerMap = new Map(workers.data.map(worker => [worker.id, worker]));
+    for (const answer of answers) {
+      byQuestion.set(answer.question_id, buildAnswerRecord(answer, workerMap.get(answer.worker_device_id),
+        ratings.data.filter(r => r.answer_id === answer.id), viewer.id));
+    }
+  }
+  return { questions: records.map(q => toQuestionRecord(q, byQuestion.get(q.id) ?? null, viewer)),
+    more: data.length > records.length };
+}
+
 async function claimIfAvailable(
   supabase: SupabaseClient,
   deviceId: string,
@@ -230,7 +260,7 @@ export async function buildAppState(
         .select("*")
         .eq("device_id", deviceId)
         .order("created_at", { ascending: false })
-        .limit(60),
+        .order("id", { ascending: false }).limit(61),
       supabase
         .from("notifications")
         .select("*")
@@ -272,9 +302,9 @@ export async function buildAppState(
   for (const result of [workerResult, questionsResult, notificationsResult, ledgerResult, blocksResult, mutesResult, projectsResult]) {
     if (result.error) throw result.error;
   }
-  const device = (deviceResult.data as DeviceRow | null) ?? deviceInput;
+  const device = { ...((deviceResult.data as DeviceRow | null) ?? deviceInput), account: deviceInput.account };
   const currentSession = workerResult.data ?? session;
-  const dbQuestions = (questionsResult.data ?? []) as DbQuestion[];
+  const dbQuestions = (questionsResult.data ?? []).slice(0, 60) as DbQuestion[];
   const questionIds = dbQuestions.map((question) => question.id);
 
   const currentQuestionId = currentSession?.current_question_id as string | null;
@@ -509,6 +539,7 @@ export async function buildAppState(
       context: workerContext,
     },
     questions,
+    moreQuestions: (questionsResult.data?.length ?? 0) > 60,
     room_id: questions[0]?.room_id ?? null,
     queue: {
       waiting: queuedRows.length,
@@ -532,6 +563,8 @@ export async function buildAppState(
     },
     features: {
       reports: true,
+      mail: mailReady(),
+      registration: verificationReady(),
       ads: Boolean(process.env.NEXT_PUBLIC_AD_IFRAME_URL),
     },
   };

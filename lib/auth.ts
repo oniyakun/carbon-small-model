@@ -1,9 +1,28 @@
 import { cookies } from "next/headers";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { createAdminClient } from "./supabase/admin";
 import type { DeviceRow } from "./types";
 
 export const SESSION_COOKIE = "csm_session";
+const ACCOUNT_COOKIE = process.env.NODE_ENV === "production" ? "__Host-csm_account" : "csm_account";
+const FLOW_COOKIE = "csm_email_flow";
+const secure = process.env.NODE_ENV === "production";
+
+export function tokenHash(value: string) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+export async function accountHash(flow = false) {
+  const token = (await cookies()).get(flow ? FLOW_COOKIE : ACCOUNT_COOKIE)?.value;
+  return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? tokenHash(token) : null;
+}
+
+export async function setAccountCookie(value: string, flow = false) {
+  (await cookies()).set(flow ? FLOW_COOKIE : ACCOUNT_COOKIE, value, {
+    httpOnly: true, secure, sameSite: flow ? "strict" : "lax", path: flow ? "/api/account" : "/",
+    maxAge: value ? (flow ? 600 : 30 * 86400) : 0,
+  });
+}
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
 export const PUBLIC_DEVICE_COLUMNS =
   "id,display_name,credits,mode,revealed,adult,restricted,accept_dm,link_global,model_level,model_color,stats_answered,stats_likes,stats_down,stats_perf,login_code,daily_multimodal_used,daily_multimodal_limit,daily_date,last_daily_bonus,created_at";
@@ -15,7 +34,7 @@ export function createAuthToken() {
 export function createLoginCode() {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   return Array.from({ length: 8 }, () =>
-    alphabet[Math.floor(Math.random() * alphabet.length)],
+    alphabet[randomInt(alphabet.length)],
   ).join("");
 }
 
@@ -40,6 +59,12 @@ export async function clearSessionCookie() {
 }
 
 export async function getCurrentDevice(): Promise<DeviceRow | null> {
+  const hash = await accountHash();
+  if (hash) {
+    const { data } = await createAdminClient().rpc("account_device", { p_session: hash }).throwOnError();
+    if (data) return data as DeviceRow;
+    await setAccountCookie("");
+  }
   const jar = await cookies();
   const raw = jar.get(SESSION_COOKIE)?.value;
   if (!raw) return null;

@@ -1,4 +1,4 @@
-const CACHE = "carbon-small-model-v4";
+const CACHE = "carbon-small-model-v5";
 const CORE = ["/", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
@@ -23,7 +23,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
-  if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) return;
+  if (url.pathname === "/admin" || url.pathname.startsWith("/admin/") || url.pathname === "/unsubscribe") return;
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request)

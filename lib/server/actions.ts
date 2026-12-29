@@ -1,13 +1,15 @@
 import { after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { MODEL_COLORS, PRICES, type Mode } from "../config";
-import { clearSessionCookie, getOrCreateDevice, setSessionCookie } from "../auth";
+import { clearSessionCookie, createLoginCode, getOrCreateDevice, setSessionCookie } from "../auth";
 import { broadcastRefresh } from "../realtime";
 import { createAdminClient } from "../supabase/admin";
 import type { DeviceRow, ProjectDetail, ProjectMessage, ProjectSummary, ProjectThread } from "../types";
 import { clampText, isMode, randomCode } from "../utils";
 import { MediaError, uploadDataUrl } from "./media";
+import { flushCommissionMail } from "./mail";
 import { listMyAnswers, myAnswerConversation } from "./my-answers";
+import { olderQuestions } from "./state";
 
 export class ActionError extends Error {
   status: number;
@@ -531,6 +533,7 @@ async function handleCreateProject(
     p_title: typeof payload.title === "string" ? payload.title.slice(0, 30) : null,
   });
   after(() => broadcastRefresh([device.id, answer.worker_device_id as string]));
+  after(flushCommissionMail);
   return result;
 }
 
@@ -631,6 +634,7 @@ async function handleProjectSend(
     p_image: imageUrl, p_audio: audioUrl, p_preference: replyPreference(payload),
   });
   after(() => broadcastRefresh([device.id, project.worker_device_id]));
+  after(flushCommissionMail);
   return message;
 }
 
@@ -910,6 +914,9 @@ async function handleSettings(
     after(() => broadcastRefresh([device.id]));
     return { limit: sameDay ? device.daily_multimodal_limit + 10 : 30 };
   }
+  if (device.account && ["generate_login_code", "login_code", "logout_code"].includes(action)) {
+    throw new ActionError("已注册账号请使用邮箱登录或退出。", 403);
+  }
   if (action === "generate_login_code") {
     let code = device.login_code;
     if (!code || payload.renew) {
@@ -922,7 +929,7 @@ async function handleSettings(
           .neq("id", device.id)
           .maybeSingle();
         if (!duplicate.data) break;
-        code = randomCode();
+        code = createLoginCode();
       }
       await supabase.from("devices").update({ login_code: code }).eq("id", device.id).throwOnError();
     }
@@ -1252,6 +1259,7 @@ export async function handleAction(
 ) {
   const supabase = createAdminClient();
 
+  if (action === "older_questions") return olderQuestions(supabase, device, assertString(payload.cursor, "对话", 48));
   if (action === "my_answers") {
     const offset = Math.max(0, Math.min(1_000_000, Math.floor(Number(payload.offset) || 0)));
     return listMyAnswers(supabase, device.id, offset);

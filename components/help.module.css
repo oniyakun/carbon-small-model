@@ -1,0 +1,22 @@
+.quick { display: grid; gap: 18px; }
+.step { display: grid; grid-template-columns: 21px 1fr; gap: 12px; }
+.step > svg { margin-top: 3px; color: var(--iris); }
+.step:nth-child(2) > svg { color: var(--peach); }
+.step:nth-child(3) > svg { color: var(--green); }
+.step strong { font-size: 14px; font-weight: 550; }
+.quick .step p { color: var(--mute); font-size: 13px; line-height: 1.65; margin: 2px 0 0; }
+.guide { padding: 6px 0 24px; }
+.guide h1 { margin: 0; font-size: 24px; }
+.guide .lead { margin: 8px 0 24px; color: var(--mute); }
+.guide .quick { background: var(--bg-elevated); border-radius: 18px; padding: 20px; }
+.guide h2 { font-size: 16px; margin: 32px 0 10px; }
+.guide details { border-bottom: 1px solid var(--line); }
+.guide summary { padding: 15px 0; list-style: none; display: flex; justify-content: space-between; gap: 16px; cursor: pointer; align-items: center; font-weight: 500; }
+.guide summary::-webkit-details-marker { display:none; }
+.guide summary svg { color: var(--mute); transition: transform .22s var(--ease-out); }
+.guide details[open] svg { transform: rotate(180deg); }
+.guide details p { margin: -3px 26px 18px 0; color: var(--mute); line-height: 1.8; }
+.guide .foot { margin-top: 30px; color: var(--faint); font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.guide a { display: inline-flex; align-items: center; gap: 3px; color: var(--mute); text-decoration: none; }
+.guide a:hover { color: var(--ink); }
+@media(prefers-reduced-motion:reduce){.guide summary svg { transition: none; }}

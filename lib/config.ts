@@ -194,5 +194,6 @@ export const NAV_LABELS = {
   notifications: "通知",
   search: "搜索",
   settings: "设置",
+  help: "使用帮助",
   tokens: "算力余额",
 };

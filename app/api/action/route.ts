@@ -18,6 +18,10 @@ export async function POST(request: NextRequest) {
         ? (body.payload as Record<string, unknown>)
         : {};
     const device = await getOrCreateDevice();
+    const expected = request.headers.get("x-csm-device");
+    if (expected && expected !== device.id) {
+      return NextResponse.json({ error: "当前身份已切换，请刷新后再操作。" }, { status: 409 });
+    }
     const data = await handleAction(body.action, payload, device);
     return NextResponse.json({ ok: true, data });
   } catch (error) {
