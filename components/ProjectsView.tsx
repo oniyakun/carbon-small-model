@@ -7,7 +7,7 @@ import { applyProjectEdit, type ProjectEdit } from "@/lib/optimistic";
 import type { ProjectDetail, ProjectMessage, ProjectThread, QuestionRecord, ReplyPreference } from "@/lib/types";
 import { ago, formatDate } from "@/lib/utils";
 import { AnswerImage } from "./AnswerTools";
-import { AttachmentPreview, LockedMessage, MediaButtons, PreferencePicker, PromptMedia } from "./MessageTools";
+import { AttachmentPreview, LockedMessage, MediaButtons, MessageTextarea, PreferencePicker, PromptMedia } from "./MessageTools";
 import { mediaMode, preferenceText, promptCaption, promptLabel, type Attachment } from "@/lib/messages";
 import { Choice } from "./Motion";
 import { WorkerTranscript } from "./MyAnswersView";
@@ -100,6 +100,7 @@ function CommissionChat({ state, act, notify, id, onBack, store }: ConversationP
   const [revision, setRevision] = useState(0);
   const [report, setReport] = useState<{ reason: string; block: boolean } | null>(null);
   const { busy, run } = usePageAction({ act, notify });
+  const [pasting, setPasting] = useState(false);
   const { drafts, setDrafts, files, setFiles } = store;
   const list = useRef<HTMLDivElement>(null);
   const request = turns?.find(q => q.requested_worker_id === state.device.id && q.status === "queued" && !q.answer);
@@ -136,7 +137,7 @@ function CommissionChat({ state, act, notify, id, onBack, store }: ConversationP
   }, [turns, busy]);
 
   async function reply() {
-    if (busy || !key || (!text.trim() && !file)) return;
+    if (busy || pasting || !key || (!text.trim() && !file)) return;
     const result = await run<{ answer_id: string }>("commission_answer", {
       ...file, questionId: key, projectId: id, text: text.trim(),
     });
@@ -186,7 +187,8 @@ function CommissionChat({ state, act, notify, id, onBack, store }: ConversationP
     {!!summary?.pending_count && request && !error && busy !== "commission_answer" &&
       <div className="composer-box">
         <AttachmentPreview file={file} remove={() => setFile()} disabled={!!busy} />
-        <textarea aria-label="委托回复" rows={2} maxLength={2000} placeholder="回复这条委托…" value={text} disabled={!!busy}
+        <MessageTextarea key={key} device={state.device} act={act} notify={notify}
+          file={file} setFile={setFile} onPasting={setPasting} aria-label="委托回复" rows={2} maxLength={2000} placeholder="回复这条委托…" value={text} disabled={!!busy}
           onChange={event => {
             const value = event.target.value;
             setDrafts(current => ({ ...current, [key]: value }));
@@ -199,10 +201,10 @@ function CommissionChat({ state, act, notify, id, onBack, store }: ConversationP
             }
           }} />
         <div className="composer-tools">
-          <MediaButtons device={state.device} act={act} notify={notify} setFile={setFile} disabled={!!busy} />
+          <MediaButtons device={state.device} act={act} notify={notify} setFile={setFile} disabled={!!busy || pasting} />
           <span className="composer-spacer" />
           {text.length > 1800 && <span className="composer-count">{text.length}/2000</span>}
-          <button type="button" className="send-btn" aria-label="发送回复" disabled={!!busy || (!text.trim() && !file)}
+          <button type="button" className="send-btn" aria-label="发送回复" disabled={!!busy || pasting || (!text.trim() && !file)}
             onClick={() => void reply()}><ArrowUp size={19} /></button>
         </div>
       </div>}
@@ -240,6 +242,7 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: Conversa
   const [dialog, setDialog] = useState<"delete" | "block" | "new" | null>(null);
   const [report, setReport] = useState<{ messageId: string; reason: string; block: boolean } | null>(null);
   const { busy, run } = usePageAction({ act, notify });
+  const [pasting, setPasting] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
   const nearEnd = useRef(true);
@@ -313,7 +316,7 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: Conversa
   }
 
   async function send() {
-    if (busy || awaiting || !directAllowed || (!draft.trim() && !file) || !threadId || !active) return;
+    if (busy || pasting || awaiting || !directAllowed || (!draft.trim() && !file) || !threadId || !active) return;
     nearEnd.current = true;
     setDrafts((current) => ({ ...current, [threadId]: "" }));
     setModes((current) => ({ ...current, [threadId]: "any" }));
@@ -398,7 +401,9 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: Conversa
     return (
       <div className="sec-answer-box">
           <AttachmentPreview file={replyFile} remove={() => setFile(message.id)} disabled={!!busy} />
-          <textarea className="textarea" maxLength={2000} value={text} rows={3}
+          <MessageTextarea device={state.device} act={act} notify={notify} file={replyFile}
+            setFile={file => setFile(message.id, file)} onPasting={setPasting}
+            className="textarea" maxLength={2000} value={text} rows={3}
             aria-label="委托回复" placeholder="回复这条委托…" disabled={!!busy}
             onChange={(event) => {
               const value = event.target.value;
@@ -406,9 +411,9 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: Conversa
             }} />
           <div className="sec-answer-actions">
             <MediaButtons device={state.device} act={act} notify={notify}
-              disabled={!!busy} setFile={file => setFile(message.id, file)} />
+              disabled={!!busy || pasting} setFile={file => setFile(message.id, file)} />
             <span>{text.length}/2000</span>
-            <button type="button" className="pill-btn small" disabled={!!busy || (!text.trim() && !replyFile)}
+            <button type="button" className="pill-btn small" disabled={!!busy || pasting || (!text.trim() && !replyFile)}
               onClick={() => void change("project_answer", { ...replyFile, messageId: message.id, text: text.trim(),
                 secs: replyFile?.durationSecs ?? (replyFile?.drawMs ? replyFile.drawMs / 1000 : undefined) })}>
               发送回复
@@ -481,7 +486,7 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: Conversa
 
       {isOwner && active && threadId ? (
         <div className="sec-project-composer">
-          {failed && <button type="button" className="failed-draft" disabled={!!busy} onClick={() => {
+          {failed && <button type="button" className="failed-draft" disabled={!!busy || pasting} onClick={() => {
             setDrafts((current) => ({ ...current, [threadId]: failed.text }));
             setModes((current) => ({ ...current, [threadId]: failed.mode }));
             setFile(threadId, failed.file);
@@ -489,7 +494,9 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: Conversa
           }}>恢复未发送的草稿</button>}
           <AttachmentPreview file={file} remove={() => setFile(threadId)} />
           <div className="sec-composer-row">
-            <textarea value={draft} rows={2} maxLength={200} readOnly={threadId === "creating"} aria-label="委托"
+            <MessageTextarea key={threadId} device={state.device} act={act} notify={notify}
+              file={file} setFile={file => setFile(threadId, file)} onPasting={setPasting}
+              value={draft} rows={2} maxLength={200} readOnly={threadId === "creating"} aria-label="委托"
               onChange={(event) => {
                 const value = event.target.value;
                 setDrafts((current) => ({ ...current, [threadId]: value }));
@@ -502,13 +509,13 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: Conversa
                 }
               }}
               placeholder={!directAllowed ? "对方暂停接收委托" : awaiting ? "收到回复或取消后再发送" : file ? "补充一句话（选填）" : "继续提问…"} />
-            <button type="button" className="send-btn" disabled={(!draft.trim() && !file) || !!busy || awaiting || !directAllowed}
+            <button type="button" className="send-btn" disabled={(!draft.trim() && !file) || !!busy || pasting || awaiting || !directAllowed}
               onClick={() => void send()} aria-label="发送委托">
               <ArrowUp size={19} />
             </button>
           </div>
           <div className="sec-composer-foot">
-            <MediaButtons device={state.device} act={act} notify={notify} disabled={!!busy}
+            <MediaButtons device={state.device} act={act} notify={notify} disabled={!!busy || pasting}
               setFile={file => setFile(threadId, file)} />
             <PreferencePicker value={draftMode} disabled={!!busy}
               change={mode => setModes(current => ({ ...current, [threadId]: mode }))} />

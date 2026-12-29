@@ -153,7 +153,7 @@ function PhotoTool({ disabled, busy, notify, onSubmit, project }: ToolProps) {
           <ImagePlus size={24} />
           <strong>{processing ? "正在本地压缩…" : "拍摄或选择一张图片"}</strong>
           <span>JPEG、PNG、WebP、GIF 或 AVIF，最大 25 MB</span>
-          <span>发送前在本地压缩，动图只保留首帧</span>
+          <span>发送前压缩为 JPG，透明处填白，动图保留首帧</span>
           <input aria-label="拍摄或选择图片" accept={IMAGE_ACCEPT} disabled={locked} onChange={chooseImage} type="file" />
         </label>
       )}
@@ -495,7 +495,7 @@ function DrawTool({ disabled, busy, onSubmit, notify }: ToolProps) {
           </div>
 
           <div className="draw-group">
-            <span className="tiny-label">画布背景</span>
+            <span className="tiny-label">画布背景{!paper && "（发送时转为白底）"}</span>
             <div className="draw-backgrounds">
               {DRAW_BACKGROUNDS.map((item) => (
                 <button

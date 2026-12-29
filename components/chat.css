@@ -73,17 +73,19 @@
 .chat-audio-card audio { display: block; width: 100%; height: 40px; }
 .message-user[data-mine=false] { align-items: flex-start; }
 .message-user[data-mine=false] .mode-chip { justify-content: flex-start; }
+.answer-block[data-mine=false] { align-items: flex-start; }
 .answer-block[data-mine=true] { align-items: flex-end; }
 .answer-block[data-mine=true] .answer-meta { justify-content: flex-end; }
-.answer-block[data-mine=true] .answer-text {
+.answer-block[data-mine] .answer-text {
   width: fit-content;
   max-width: min(82%, 560px);
-  background: color-mix(in srgb, var(--iris) 12%, var(--bub));
+  background: var(--bub);
   border-radius: 20px;
   padding: 10px 16px;
   line-height: 1.65;
 }
-.answer-block[data-mine=true] .chat-audio-card { width: min(100%, 340px); }
+.answer-block[data-mine=true] .answer-text { background: color-mix(in srgb, var(--iris) 12%, var(--bub)); }
+.answer-block[data-mine] .chat-audio-card { width: min(100%, 340px); }
 .answer-block[data-mine=true] .sec-reply-actions:not(:empty) { margin-inline: 0; }
 .answer-actions { display: flex; align-items: center; flex-wrap: wrap; margin-left: -8px; gap: 3px; }
 .answer-action {
@@ -311,7 +313,7 @@
   .chat-inner { padding-block: 16px 24px; }
   .answer-action { min-height: 38px; min-width: 36px; }
   .message-list { gap: 25px; }
-  .user-bubble, .answer-block[data-mine=true] .answer-text { max-width: 90%; }
+  .user-bubble, .answer-block[data-mine] .answer-text { max-width: 90%; }
   .composer-box { padding: 13px 9px 9px; border-radius: 23px; }
   .composer-box textarea { font-size: 16px; }
   .composer-tools { gap: 3px; margin-top: 10px; }

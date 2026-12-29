@@ -31,7 +31,7 @@ import { motion, useReducedMotion } from "motion/react";
 import { SPRING, pageTransition } from "@/lib/motion";
 import { ModelPicker } from "./ModelPicker";
 import { ThinkingControl } from "./ThinkingControl";
-import { AttachmentPreview, MediaButtons, PreferencePicker } from "./MessageTools";
+import { AttachmentPreview, MediaButtons, MessageTextarea, PreferencePicker } from "./MessageTools";
 import { mediaMode, promptCaption, promptLabel } from "@/lib/messages";
 import { isWaiting } from "@/lib/queue";
 import {
@@ -264,7 +264,7 @@ function ShareDialog({
     if (!preview) return;
     const anchor = document.createElement("a");
     anchor.href = preview;
-    anchor.download = `${PRODUCT_NAME}-${question.id.slice(0, 8)}.${preview.startsWith("data:image/webp") ? "webp" : "png"}`;
+    anchor.download = `${PRODUCT_NAME}-${question.id.slice(0, 8)}.jpg`;
     anchor.click();
   };
 
@@ -441,6 +441,7 @@ export function ChatView({
   const [revealOpen, setRevealOpen] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<QuestionRecord | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [pasting, setPasting] = useState(false);
   const submitLock = useRef(false);
   const composerHintId = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -461,7 +462,7 @@ export function ChatView({
     c.action === "cancel_question" && c.payload.questionId === id);
   // Optimistic cancellation hides the wait card before the server confirms it.
   const waiting = visibleQuestions.some(q => isWaiting(q) || cancelling(q.id));
-  const canSend = hasContent && !sending && !waiting && !savingModel && !unavailable;
+  const canSend = hasContent && !pasting && !sending && !waiting && !savingModel && !unavailable;
   const waitingHint = "可以先写好下一条，收到回答或取消后再发送";
 
   useLayoutEffect(() => {
@@ -631,7 +632,7 @@ export function ChatView({
                 {(question.status === "expired" || (question.status === "cancelled" && question.cancelled_at)) &&
                   question.id === visibleQuestions.at(-1)?.id && (
                   <div className="chat-retry-row">
-                    <button className="ghost-btn small" disabled={sending} onClick={() => {
+                    <button className="ghost-btn small" disabled={sending || pasting} onClick={() => {
                       const file = question.request_image_url || question.request_audio_url ? {
                         sourceQuestionId: question.id,
                         imageDataUrl: question.request_image_url ?? undefined,
@@ -668,7 +669,7 @@ export function ChatView({
             }}><ArrowDown size={18} /></button>
         )}
         {failed && (
-          <button className="failed-draft" type="button" onClick={session.recover}>
+          <button className="failed-draft" type="button" disabled={pasting} onClick={session.recover}>
             <RotateCcw size={14} /> <span className="truncate">恢复草稿「{promptLabel(failed.text, failed.file)}」</span>
           </button>
         )}
@@ -676,8 +677,9 @@ export function ChatView({
           layoutDependency={hasTurns} transition={{ layout: SPRING.snappy }}>
           <AttachmentPreview file={file} remove={() => edit({ file: undefined })} />
           {file && <div className="attachment-cost">{recipient ? "使用 1 次委托附件额度" : `本次提问消耗 ${modeConfig.cost} 算力`}</div>}
-          <textarea
-            ref={textareaRef}
+          <MessageTextarea
+            ref={textareaRef} device={state.device} act={act} notify={notify}
+            file={file} setFile={file => edit({ file })} onPasting={setPasting}
             value={text}
             maxLength={200}
             rows={1}
@@ -693,7 +695,7 @@ export function ChatView({
             aria-describedby={waiting ? composerHintId : undefined}
           />
           <div className="composer-tools">
-            <MediaButtons device={state.device} act={act} notify={notify} setFile={file => edit({ file })} />
+            <MediaButtons device={state.device} act={act} notify={notify} disabled={pasting} setFile={file => edit({ file })} />
             <PreferencePicker value={preference} change={preference => edit({ preference })} />
             {!recipient && <ThinkingControl level={level} mode={mode} open={panel === "level"}
               onChange={setLevel} onToggle={() => setPanel(panel === "level" ? null : "level")}
@@ -707,7 +709,7 @@ export function ChatView({
             <motion.button className="send-btn" disabled={!canSend} onClick={submitQuestion}
               whileTap={reduce ? undefined : { scale: .91 }} transition={SPRING.snappy}
               aria-label="发送问题" title={waiting ? waitingHint : recipient ? `发送给${selectedModel?.name ?? "指定模型"}` : `发送问题，消耗 ${modeConfig.cost} 算力`}>
-              {sending ? <Loader2 size={18} className="spin" /> : (
+              {sending || pasting ? <Loader2 size={18} className="spin" /> : (
                 <motion.span key={canSend ? "ready" : "empty"}
                   initial={reduce || !canSend ? false : { y: 5, opacity: 0 }}
                   animate={{ y: 0, opacity: 1 }} transition={SPRING.snappy}>

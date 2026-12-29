@@ -310,8 +310,11 @@ async function worker() {
   const task = page.locator(".task-window");
   const editor = page.locator(".worker-answer-input");
   await editor.fill("我能留下草稿吗？");
+  await pasteImage(editor);
+  await expect(task.locator(".attachment-preview img")).toBeVisible();
   await button("发送回答").click();
   const send = await next("answer");
+  assert.match(send.payload.imageDataUrl,/^data:image\/jpeg/);
   await expect(task).toBeHidden();
   send.fail();
   await expect(task).toBeVisible();
@@ -422,9 +425,12 @@ async function commissionFlow() {
   const reply=page.getByLabel("委托回复");
   await expect(page.locator(".user-bubble").last()).toHaveText(turn.text);
   await reply.fill("有点忙，不过很开心");
+  await pasteImage(reply);
+  await expect(page.locator(".attachment-preview img")).toBeVisible();
   await button("发送回复").click();
   const answer=await next("commission_answer");
   assert.equal(answer.payload.questionId,"dm1");
+  assert.match(answer.payload.imageDataUrl,/^data:image\/jpeg/);
   await expect(reply).toHaveCount(0);
   await expect(page.locator(".answer-text").last()).toHaveText("有点忙，不过很开心");
   answer.fail();
@@ -452,8 +458,11 @@ async function projects() {
   await old.click();
   const editor = page.getByRole("textbox", {name:"委托",exact:true});
   await editor.fill("再去看海");
+  await pasteImage(editor);
+  await expect(page.locator(".attachment-preview img")).toBeVisible();
   await editor.press("Enter");
   const sending = await next("project_send");
+  assert.match(sending.payload.imageDataUrl,/^data:image\/jpeg/);
   await expect(page.locator(".user-bubble").last()).toHaveText("再去看海");
   await expect(editor).toHaveValue("");
   sending.fail();
@@ -471,6 +480,8 @@ async function projects() {
   await project.click();
   const reply = page.getByRole("textbox", {name:"委托回复",exact:true});
   await reply.fill("给它加顶帽子");
+  await pasteImage(reply);
+  await expect(page.locator(".attachment-preview img")).toBeVisible();
   await button("我来问").click();
   await old.click();
   await expect(editor).toHaveValue("再去看海");
@@ -480,6 +491,7 @@ async function projects() {
   await expect(reply).toHaveValue("给它加顶帽子");
   await button("发送回复").click();
   const answer = await next("project_answer");
+  assert.match(answer.payload.imageDataUrl,/^data:image\/jpeg/);
   await expect(reply).toBeHidden();
   await expect(page.locator(".answer-text")).toHaveText("给它加顶帽子");
   answer.fail();
@@ -503,6 +515,19 @@ async function side(locator, container, right) {
   assert(Math.abs(offset) <= 4, "incorrect message alignment " + offset);
 }
 
+async function checkReplyBubble(other, mine, question) {
+  const style = locator => locator.evaluate(el => {
+    const s=getComputedStyle(el);
+    return [s.backgroundColor,s.borderRadius,s.paddingLeft,s.paddingTop];
+  });
+  const incoming = await style(other);
+  const outgoing = await style(mine);
+  assert.deepEqual(incoming,await style(question));
+  assert.notEqual(incoming[0],"rgba(0, 0, 0, 0)");
+  assert.notEqual(incoming[0],outgoing[0]);
+  assert.deepEqual(incoming.slice(1),outgoing.slice(1));
+}
+
 async function historyAndFeedback() {
   const { page, button, next } = await setup();
   await button("我来答").click();
@@ -514,6 +539,15 @@ async function historyAndFeedback() {
   await side(turns.nth(1).locator(".answer-text"),turns.nth(1),true);
   await side(turns.nth(2).locator(".user-bubble"),turns.nth(2),false);
   await expect(turns.first().locator(".answer-block")).toHaveAttribute("data-mine","false");
+  const other=turns.last().locator(".answer-text");
+  const mine=turns.nth(1).locator(".answer-text");
+  for(const width of [1280,390,320]) {
+    await page.setViewportSize({width,height:800});
+    await side(other,turns.last(),false);
+    await side(mine,turns.nth(1),true);
+    await checkReplyBubble(other,mine,turns.last().locator(".user-bubble"));
+  }
+  await page.setViewportSize({width:1280,height:800});
   await button("设置").click();
   await button("写反馈").click();
   const submit=button("提交反馈");
@@ -529,6 +563,114 @@ async function historyAndFeedback() {
   (await next("complaint")).succeed({complaintId:"mock"});
   await expect(page.locator("#feedback-content")).toHaveCount(0);
   console.log("PASS multi-worker history alignment and complaint failure recovery");
+}
+
+// Synthetic paste events keep automated checks independent of the OS clipboard.
+async function pasteImage(editor, options = {}) {
+  return editor.evaluate(async (input, options) => {
+    const clipboard = new DataTransfer();
+    clipboard.setData("text/plain", "clipboard fallback");
+    if (!options.textOnly) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1920;
+      canvas.height = 1080;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ab89ed";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const png = await new Promise(resolve => canvas.toBlob(resolve));
+      for (let i = 0; i < (options.count ?? 1); i++) {
+        clipboard.items.add(new File([options.fake ? "not an image" : png], options.name ?? "image.png",
+          {type:options.type ?? "image/png"}));
+      }
+    }
+    const event = new ClipboardEvent("paste", {clipboardData:clipboard, bubbles:true, cancelable:true});
+    input.dispatchEvent(event);
+    return event.defaultPrevented;
+  }, options);
+}
+
+async function pastedDraft() {
+  const {page, state, button, next} = await setup();
+  const editor = page.getByRole("textbox",{name:"输入问题"});
+  const preview = page.locator(".attachment-preview img");
+  const send = button("发送问题");
+  const caption = "这是我刚截的图";
+  await editor.fill(caption);
+  assert.equal(await pasteImage(editor,{textOnly:true}),false);
+  assert.equal(await pasteImage(editor,{name:"screenshot"}),true);
+  await expect(preview).toBeVisible();
+  await expect(editor).toHaveValue(caption);
+  const src = await preview.getAttribute("src");
+  assert.match(src,/^data:image\/jpeg;base64,/);
+  const info=await sharp(Buffer.from(src.split(",")[1],"base64")).metadata();
+  assert.deepEqual([info.width,info.height],[1280,720]);
+  await pasteImage(editor);
+  await expect(page.getByText("已有附件，请先移除再粘贴图片")).toBeVisible();
+  assert.equal(await preview.getAttribute("src"),src);
+  await editor.press("Enter");
+  const request = await next("ask");
+  assert.equal(request.payload.text,caption);
+  assert.equal(request.payload.mode,"photo");
+  assert.equal(request.payload.imageDataUrl,src);
+  request.fail();
+  await expect(preview).toBeVisible();
+  await expect(editor).toHaveValue(caption);
+  await button("移除附件").click();
+  for (const [options, message] of [
+    [{type:"application/pdf",name:"report.pdf"},"只能粘贴图片文件"],
+    [{fake:true},"图片格式不符"],
+    [{count:2},"每次只能粘贴一张图片"],
+  ]) {
+    await pasteImage(editor,options);
+    await expect(page.locator(".toast-error").filter({hasText:message})).toBeVisible();
+    await expect(preview).toHaveCount(0);
+    await expect(editor).toHaveValue(caption);
+  }
+  // While decoding the user can type, but Enter must not send just the caption.
+  await page.evaluate(()=>{
+    const decode = window.createImageBitmap.bind(window);
+    window.createImageBitmap=(...args)=>new Promise(resolve=>{
+      window.finishImage = () => resolve(decode(...args));
+    });
+  });
+  await pasteImage(editor);
+  await expect.poll(()=>page.evaluate(()=>typeof window.finishImage)).toBe("function");
+  await expect(send).toBeDisabled();
+  await editor.press("Enter");
+  await expect(editor).toHaveValue(caption);
+  await page.locator(".sidebar-room").filter({hasText:"旧对话"}).click();
+  await page.evaluate(()=>window.finishImage());
+  await expect(editor).toHaveValue("");
+  await expect(preview).toHaveCount(0);
+  await editor.fill("另一段聊天");
+  await expect(send).toBeEnabled();
+  // Confirmation has to succeed before pasted pixels are attached.
+  state.device.adult=false;
+  await page.reload();
+  await editor.fill(caption);
+  await pasteImage(editor);
+  await button("取消").click();
+  await expect(preview).toHaveCount(0);
+  await expect(send).toBeEnabled();
+  await pasteImage(editor);
+  await button("我已满 18 周岁").click();
+  const age=await next("set_adult");
+  await expect(preview).toHaveCount(0);
+  age.fail();
+  await expect(page.getByRole("dialog")).toContainText("未能确认年龄");
+  await button("我已满 18 周岁").click();
+  const again=await next("set_adult");
+  state.device.adult=true;
+  again.succeed({adult:true});
+  await expect(preview).toBeVisible();
+  await expect(editor).toHaveValue(caption);
+  await button("移除附件").click();
+  state.device.restricted=true;
+  await page.reload();
+  await pasteImage(editor);
+  await expect(page.getByText("当前账号仅可发送文字")).toBeVisible();
+  await expect(preview).toHaveCount(0);
+  console.log("PASS paste compression, plain text, invalid/duplicate files, age gate, restrictions, rollback and room switching");
 }
 
 async function imageFile(page, button) {
@@ -563,7 +705,7 @@ async function freeMessages() {
   const sent = await next("ask");
   assert.equal(sent.payload.preference,"voice");
   assert.equal(sent.payload.mode,"photo");
-  assert.match(sent.payload.imageDataUrl,/^data:image\/webp/);
+  assert.match(sent.payload.imageDataUrl,/^data:image\/jpeg/);
   const info=await sharp(Buffer.from(sent.payload.imageDataUrl.split(",")[1],"base64")).metadata();
   assert(info.width<=1280);
   await expect(page.locator(".prompt-picture")).toBeVisible();
@@ -695,11 +837,13 @@ async function workerMedia() {
   await expect(thread).toBeVisible();
   await side(thread.locator("blockquote"), thread,false);
   await side(thread.locator('.task-thread-answer[data-mine="true"] p'),thread,true);
+  await checkReplyBubble(thread.locator('.task-thread-answer[data-mine="false"] p'),
+    thread.locator('.task-thread-answer[data-mine="true"] p'),thread.locator('blockquote'));
   await expect(page.locator(".task-mode")).toContainText("对方想收到语音回复");
   await imageFile(page,button);
   await button("发送回答").click();
   const sent=await next("answer");
-  assert.match(sent.payload.imageDataUrl,/^data:image\/webp/);
+  assert.match(sent.payload.imageDataUrl,/^data:image\/jpeg/);
   sent.fail();
   await expect(page.locator(".attachment-preview img")).toBeVisible();
   await button("移除附件").click();
@@ -709,6 +853,8 @@ async function workerMedia() {
   await page.waitForTimeout(1100);
   await button("停止录音").click();
   await button("添加语音").click();
+  await pasteImage(page.locator(".worker-answer-input"));
+  await expect(page.locator(".attachment-preview audio")).toBeVisible();
   await button("发送回答").click();
   const voice=await next("answer");
   assert.match(voice.payload.audioDataUrl,/^data:audio\/mpeg;base64,/);
@@ -782,7 +928,7 @@ async function backgroundAlerts() {
 }
 
 try {
-  const checks = await Promise.allSettled([chat(), desk(), worker(), projects(), favoriteFlow(), commissionFlow(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts(), cancelAssignedAndReadReply()]);
+  const checks = await Promise.allSettled([chat(), desk(), worker(), pastedDraft(), projects(), favoriteFlow(), commissionFlow(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts(), cancelAssignedAndReadReply()]);
   for (const check of checks) if (check.status === "rejected") errors.push(check.reason);
   if (errors.length) throw new AggregateError(errors, "Interaction checks failed");
 } finally {

@@ -19,7 +19,7 @@ import type { AppState, QuestionRecord } from "@/lib/types";
 import { cn, formatNumber, formatTime } from "@/lib/utils";
 import { prepareJobSound } from "@/lib/job-alert";
 import { AnswerImage, type AnswerSubmission } from "./AnswerTools";
-import { AttachmentPreview, LockedMessage, MediaButtons, PromptMedia } from "./MessageTools";
+import { AttachmentPreview, LockedMessage, MediaButtons, MessageTextarea, PromptMedia } from "./MessageTools";
 import { preferenceText, promptCaption, type Attachment } from "@/lib/messages";
 import { WorkBreak } from "./WorkBreak";
 import { Modal } from "./Ui";
@@ -169,9 +169,10 @@ function WorkerTask({
   const expired = remaining <= 0;
   const [text, setText] = useState("");
   const [file, setFile] = useState<Attachment>();
+  const [pasting, setPasting] = useState(false);
   const question = privacySafeText(promptCaption(current), state.mutes);
   const disabled = !!busy || !taskVisible || reportOpen;
-  const canSend = !disabled && (!!text.trim() || !!file);
+  const canSend = !disabled && !pasting && (!!text.trim() || !!file);
   const context = state.worker.context ?? [];
 
   useEffect(() => {
@@ -305,7 +306,8 @@ function WorkerTask({
             if (canSend) void submitAnswer({ ...file, text: text.trim() });
           }}>
             <AttachmentPreview file={file} disabled={disabled} remove={() => setFile(undefined)} />
-            <textarea aria-label="文字回答" className="worker-answer-input" disabled={disabled} rows={2}
+            <MessageTextarea device={state.device} act={act} notify={notify} file={file} setFile={setFile} onPasting={setPasting}
+              aria-label="文字回答" className="worker-answer-input" disabled={disabled} rows={2}
               maxLength={200} placeholder={file ? "补充一句话（选填）" : "输入你的回答…"} value={text}
               onChange={event => {
                 const input = event.currentTarget;
@@ -321,12 +323,12 @@ function WorkerTask({
               }} />
             <div className="answer-tool-actions">
               <MediaButtons device={state.device} act={act} notify={notify} setFile={setFile}
-                remaining={remaining} disabled={disabled} worker />
+                remaining={remaining} disabled={disabled || pasting} worker />
               {file?.voiceEffect ? <span className="tiny-counter">变声消耗 {PRICES.voiceEffect} 算力</span>
                 : <span className="tool-hint">请勿透露个人信息</span>}
               <span className="tiny-counter">{text.length}/200</span>
               <button className="worker-send" title="发送回答" aria-label="发送回答" disabled={!canSend} type="submit">
-                {busy === "answer" ? <LoaderCircle className="worker-spin" size={18} /> : <ArrowUp size={20} />}
+                {busy === "answer" || pasting ? <LoaderCircle className="worker-spin" size={18} /> : <ArrowUp size={20} />}
               </button>
             </div>
           </form>

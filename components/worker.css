@@ -194,14 +194,18 @@
 .task-thread-turn + .task-thread-turn { margin-top: 24px; }
 .task-thread-answer { display: grid; justify-items: start; gap: 6px; margin-top: 14px; }
 .task-thread-answer[data-mine=true] { justify-items: end; }
-.task-thread-answer[data-mine=true] p {
+.task-thread-answer p {
   max-width: min(85%, 540px);
   padding: 10px 15px;
-  background: color-mix(in srgb, var(--iris) 12%, var(--bub));
+  background: var(--bub);
   border-radius: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.7;
 }
+.task-thread-answer[data-mine=true] p { background: color-mix(in srgb, var(--iris) 12%, var(--bub)); }
 .task-thread-answer > span { font-size: 13px; font-weight: 500; color: var(--mute); overflow-wrap: anywhere; }
-.task-thread-answer p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.7; }
 .task-thread-answer img, .task-thread-answer .answer-concealed { width: min(100%, 264px); border-radius: 12px; }
 .task-thread-answer audio { max-width: 100%; height: 40px; }
 
