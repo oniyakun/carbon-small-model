@@ -1421,6 +1421,51 @@
   display: none;
 }
 
+.my-answers-page h1 {
+  margin: 18px 0 4px;
+  font-size: 25px;
+  font-weight: 600;
+}
+
+.my-answers-hint {
+  color: var(--mute);
+  font-size: 14px;
+  margin: 0 0 20px;
+}
+
+.my-answers-page .sec-search {
+  margin-bottom: 16px;
+}
+
+.my-answer-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  color: var(--mute);
+}
+
+.my-answer-entry:hover { color: var(--ink); }
+.my-answer-entry > span { flex: 1; min-width: 0; }
+.my-answer-entry strong, .my-answer-entry small, .my-answer-entry time {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.my-answer-entry strong { color: var(--ink); font-size: 15px; font-weight: 550; }
+.my-answer-entry small { font-size: 13px; }
+.my-answer-entry time { color: var(--faint); font-size: 11px; margin-top: 4px; }
+.my-answer-turn { padding: 18px 0; border-top: 1px solid var(--line); }
+.my-answer-speaker { color: var(--mute); font-size: 12px; font-weight: 600; }
+.my-answer-turn p { margin: 5px 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; }
+.my-answer-turn img { max-width: min(100%, 440px); border-radius: 12px; margin-bottom: 12px; }
+.my-answer-turn audio { max-width: 100%; }
+
 @media (max-width: 760px) {
   .token-page .sec-token-grid {
     grid-template-columns: 1fr;

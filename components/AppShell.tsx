@@ -22,7 +22,6 @@ import {
 import { ChatView } from "./ChatView";
 import { WorkerView } from "./WorkerView";
 import {
-  HistoryView,
   NotificationsView,
   ProjectsView,
   RankingView,
@@ -30,6 +29,7 @@ import {
   SettingsView,
   TokenView,
 } from "./SecondaryViews";
+import { MyAnswersView } from "./MyAnswersView";
 import { Modal, ToastStack, type ToastItem } from "./Ui";
 import { Backdrop, PageFade, PopIn, StaggerItem } from "./Motion";
 import { NAV_LABELS } from "@/lib/config";
@@ -599,7 +599,7 @@ export function AppShell() {
           view === "tokens") && (
           <div className="view-scroll">
             {view === "history" && (
-              <HistoryView state={state} onOpenAsk={() => go("ask")} />
+              <MyAnswersView />
             )}
             {view === "projects" && (
               <ProjectsView

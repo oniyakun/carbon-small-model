@@ -67,6 +67,15 @@ export interface QuestionRecord {
   project_id?: string | null;
 }
 
+export interface MyAnswerSummary {
+  answer_id: string;
+  question_id: string;
+  question_text: string;
+  answer_text: string;
+  mode: Mode;
+  created_at: string;
+}
+
 export interface ProjectSummary {
   id: string;
   title: string;

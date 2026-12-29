@@ -67,7 +67,7 @@ type DbProject = {
 
 const CONTEXT_TURN_LIMIT = 6;
 
-function buildAnswerRecord(
+export function buildAnswerRecord(
   answer: DbAnswer,
   worker: { display_name: string; model_color: number; model_level: number } | undefined,
   ratings: DbRating[],
@@ -99,7 +99,7 @@ function buildAnswerRecord(
   };
 }
 
-function toQuestionRecord(
+export function toQuestionRecord(
   question: DbQuestion,
   answer: AnswerRecord | null,
 ): QuestionRecord {

@@ -208,7 +208,7 @@ export const WAIT_LINES: Record<Mode, string[]> = {
 export const NAV_LABELS = {
   ask: "作为人类来玩",
   ans: "作为碳基模型值班",
-  history: "本地历史",
+  history: "我的回答",
   projects: "长期项目",
   ranking: "模型榜单",
   notifications: "通知",

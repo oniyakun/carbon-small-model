@@ -6,6 +6,7 @@ import { createAdminClient } from "../supabase/admin";
 import type { DeviceRow, ProjectDetail, ProjectMessage, ProjectSummary, ProjectThread } from "../types";
 import { clampText, isMode, randomCode } from "../utils";
 import { uploadDataUrl } from "./media";
+import { listMyAnswers, myAnswerConversation } from "./my-answers";
 
 export class ActionError extends Error {
   status: number;
@@ -1219,6 +1220,14 @@ export async function handleAction(
   device: DeviceRow,
 ) {
   const supabase = createAdminClient();
+
+  if (action === "my_answers") {
+    const offset = Math.max(0, Math.min(1_000_000, Math.floor(Number(payload.offset) || 0)));
+    return listMyAnswers(supabase, device.id, offset);
+  }
+  if (action === "my_answer_conversation") {
+    return myAnswerConversation(supabase, device.id, assertString(payload.answerId, "回答", 80));
+  }
 
   if (action === "ask") return handleAsk(supabase, device, payload);
   if (action === "toggle_worker") return handleToggleWorker(supabase, device, payload);
