@@ -130,5 +130,11 @@ export function continueLine(screen: HTMLElement, finish: () => void) {
     duration: 1.02, ease: [.30, .08, .52, .96], onUpdate: draw,
     onComplete: () => { restore(); finish(); },
   });
-  return () => { playback.stop(); restore(); };
+  return () => {
+    playback.stop();
+    // A remounted effect must always start from the unextended title path.
+    stroke.setAttribute("d", original);
+    tip.setAttribute("d", original);
+    restore();
+  };
 }

@@ -161,12 +161,21 @@ async function launchScreen() {
 // Release the first response at different times. The pen should draw one
 // continuous stroke above the domain and settle into the welcome underline.
 async function connectedUnderline() {
-  const {page,holdRead}=await setup();
-  for (const [width,height,elapsed] of [[1260,812,880],[390,844,2730]]) {
+  const {page,holdRead,state}=await setup(1280,false,new Map());
+  let reads=0;
+  page.on("response",r=>{ if(r.url().endsWith("/api/state")) reads++; });
+  // The worker's queue subscription and the device subscription both refresh
+  // the shell on startup, without any action by the user.
+  for (const [width,height,elapsed,working,type] of [
+    [393,724,1400,true,false], [1260,812,880,false,true], [390,844,2730,false,false],
+  ]) {
     await page.setViewportSize({width,height});
+    state.worker.online=working;
+    state.presenceKey="isolated-worker";
     const request=holdRead();
     await page.reload({waitUntil:"domcontentloaded"});
     const release=await request;
+    reads=0;
     await page.evaluate(ms=>{
       const ink=document.querySelector("[data-ink]");
       for(const animation of ink.ownerSVGElement.getAnimations({subtree:true})) {
@@ -175,7 +184,7 @@ async function connectedUnderline() {
       }
       const nib=document.querySelector("[data-nib]");
       const original=ink.getAttribute("d");
-      window.linkMetrics={linked:false,blocked:false,otherStroke:false,error:Infinity,
+      window.linkMetrics={linked:false,blocked:false,otherStroke:false,error:Infinity,loops:0,
         restarted:false,progress:0,crossesDomain:false,startsAtTitle:false};
       // A busy browser can remove the overlay between two test animation frames.
       // Observe each draw, including the final update before unmount.
@@ -183,6 +192,7 @@ async function connectedUnderline() {
         const progress=-parseFloat(nib.style.strokeDashoffset);
         if(!Number.isFinite(progress))return;
         const metrics=window.linkMetrics;
+        metrics.loops=Math.max(metrics.loops,ink.getAttribute("d").split("Q").length-1);
         metrics.restarted ||= progress<metrics.progress;
         metrics.progress=progress;
       });
@@ -197,6 +207,7 @@ async function connectedUnderline() {
           metrics.blocked ||= !screen.inert || getComputedStyle(screen).pointerEvents!=="none";
           metrics.otherStroke ||= getComputedStyle(target).visibility!=="hidden";
           const d=ink.getAttribute("d");
+          metrics.loops=Math.max(metrics.loops,d.split("Q").length-1);
           const bounds=ink.getBBox();
           metrics.startsAtTitle ||= d.startsWith(original) && d.split("M").length===2;
           metrics.crossesDomain ||= bounds.y+bounds.height>=116;
@@ -210,10 +221,18 @@ async function connectedUnderline() {
     },elapsed);
     await release();
     await expect(page.locator(".chat-view")).toBeVisible();
+    const draft = page.getByLabel("输入问题",{exact:true});
+    if(type) {
+      await draft.fill("转场中");
+      await draft.press("End");
+      await draft.press("1");
+    }
     await expect(page.locator(".loading-screen")).toHaveCount(0);
+    await expect(draft).toHaveValue(type ? "转场中1" : "");
+    await expect.poll(()=>reads).toBeGreaterThanOrEqual(2);
     const metrics=await page.evaluate(()=>window.linkMetrics);
     assert(metrics.linked && !metrics.blocked && !metrics.otherStroke && metrics.error<1 &&
-      metrics.startsAtTitle && !metrics.crossesDomain && !metrics.restarted && metrics.progress>=99.9,
+      metrics.startsAtTitle && !metrics.crossesDomain && metrics.loops===1 && !metrics.restarted && metrics.progress>=99.9,
       "underline at "+width+"px "+JSON.stringify(metrics));
     await expect(page.locator("[data-welcome-line]")).toBeVisible();
   }

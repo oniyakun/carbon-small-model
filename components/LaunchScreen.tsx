@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { usePresence, useReducedMotion } from "motion/react";
 import { PRODUCT_NAME } from "@/lib/config";
 import { continueLine } from "./WelcomeUnderline";
@@ -82,15 +82,18 @@ export function LaunchScreen({ error, retry }: { error: string | null; retry: ()
   const [reconnecting, setReconnecting] = useState(false);
   const [slow, setSlow] = useState(false);
   const offline = !!error && !reconnecting;
+  // Typing and presence updates can replace Motion's removal callback.
+  // Read its latest value when the pen lands without restarting the stroke.
+  const finish = useEffectEvent(() => remove?.());
 
   useLayoutEffect(() => {
-    if (present || !remove) return;
+    if (present) return;
     if (reduce || !screen.current || document.hidden) {
-      remove();
+      finish();
       return;
     }
-    return continueLine(screen.current, remove);
-  }, [present, reduce, remove]);
+    return continueLine(screen.current, () => finish());
+  }, [present, reduce]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSlow(true), 8000);
