@@ -10,12 +10,13 @@ import {
   FolderKanban,
   History,
   Menu,
-  MessageCircleMore,
-  Plus,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pencil,
   Search,
   Settings,
-  Sparkles,
   Trophy,
+  X,
 } from "lucide-react";
 import { ChatView } from "./ChatView";
 import { WorkerView } from "./WorkerView";
@@ -100,6 +101,8 @@ export function AppShell() {
   const [state, setState] = useState<AppState | null>(null);
   const [view, setView] = useState<ViewName>("ask");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [selectedRoom, setSelectedRoom] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [gate, setGate] = useState<Gate>(null);
   const [ageChecked, setAgeChecked] = useState(false);
@@ -108,6 +111,7 @@ export function AppShell() {
   const [chatSession, setChatSession] = useState({ key: 0, fresh: false });
   const [projectTarget, setProjectTarget] = useState<string | null>(null);
   const [revealOpen, setRevealOpen] = useState(false);
+  const [taskOpen, setTaskOpen] = useState(false);
   const stateRef = useRef<AppState | null>(null);
   const viewRef = useRef<ViewName>("ask");
   const lastJobRef = useRef<string | null>(null);
@@ -134,13 +138,14 @@ export function AppShell() {
 
     const currentJob = next.worker.current_question;
     const currentJobId = currentJob?.id ?? null;
+    if (currentJobId !== lastJobRef.current) {
+      setTaskOpen(Boolean(currentJobId));
+    }
     if (
       initialLoadedRef.current &&
       currentJobId &&
       currentJobId !== lastJobRef.current
     ) {
-      viewRef.current = "ans";
-      setView("ans");
       setDrawerOpen(false);
       if (typeof Notification !== "undefined" && Notification.permission === "granted") {
         new Notification("碳基小模型来单了", {
@@ -251,6 +256,25 @@ export function AppShell() {
   }, [state]);
 
   useEffect(() => {
+    if (!taskOpen) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const frame = window.requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>(".task-window-header button")?.focus();
+    });
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !(event.target as Element | null)?.closest(".modal-backdrop")) {
+        setTaskOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", handleKey);
+      previous?.focus();
+    };
+  }, [taskOpen]);
+
+  useEffect(() => {
     if (!("serviceWorker" in navigator) || process.env.NODE_ENV !== "production") return;
     const register = () => {
       void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
@@ -307,10 +331,20 @@ export function AppShell() {
   }, []);
 
   const startNewChat = useCallback(() => {
+    setSelectedRoom(null);
     setChatSession((current) => ({
       key: current.key + 1,
       fresh: true,
     }));
+    viewRef.current = "ask";
+    setView("ask");
+    setDrawerOpen(false);
+    window.history.replaceState(null, "", window.location.pathname);
+  }, []);
+
+  const openRoom = useCallback((roomId: string) => {
+    setSelectedRoom(roomId);
+    setChatSession((current) => ({ key: current.key + 1, fresh: false }));
     viewRef.current = "ask";
     setView("ask");
     setDrawerOpen(false);
@@ -361,6 +395,29 @@ export function AppShell() {
   const unread = state.notifications.filter((item) => !item.read_at).length;
   const deviceName = state.device.display_name || "匿名碳基用户";
   const currentJob = state.worker.current_question;
+  const rooms = Array.from(
+    [...state.questions]
+      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+      .reduce((map, question) => {
+        const existing = map.get(question.room_id);
+        map.set(question.room_id, {
+          id: question.room_id,
+          title: existing?.title ?? question.text,
+          updated: question.created_at,
+        });
+        return map;
+      }, new Map<string, { id: string; title: string; updated: string }>())
+      .values(),
+  ).sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const week = new Date(today);
+  week.setDate(week.getDate() - 7);
+  const roomGroups = [
+    { label: "今天", rooms: rooms.filter((room) => Date.parse(room.updated) >= today.getTime()) },
+    { label: "过去 7 天", rooms: rooms.filter((room) => Date.parse(room.updated) < today.getTime() && Date.parse(room.updated) >= week.getTime()) },
+    { label: "更早", rooms: rooms.filter((room) => Date.parse(room.updated) < week.getTime()) },
+  ];
   const headerTitle =
     view === "ask"
       ? "碳基小模型"
@@ -369,27 +426,26 @@ export function AppShell() {
         : NAV_LABELS[view];
 
   return (
-    <div className="app-shell" data-theme="dark">
-      <header className={cn("app-header", view !== "ask" && "scrolled")}>
+    <div className={cn("app-shell", sidebarCollapsed && "sidebar-collapsed")} data-theme="dark">
+      <header className={cn("app-header", view === "ask" && "is-chat-header", view !== "ask" && "scrolled")}>
         <button
           className="icon-btn menu-trigger"
-          onClick={() => setDrawerOpen(true)}
+          onClick={() => window.matchMedia("(min-width: 900px)").matches
+            ? setSidebarCollapsed(false) : setDrawerOpen(true)}
           aria-label="打开导航菜单"
           aria-expanded={drawerOpen}
         >
-          <Menu size={21} />
+          <span className="menu-mobile-icon"><Menu size={21} /></span>
+          <span className="menu-desktop-icon"><PanelLeftOpen size={20} /></span>
         </button>
         <button className="brand-btn" onClick={() => go("ask")} title="返回对话">
           <span>{headerTitle}</span>
-          {view === "ask" && (
-            <span className="brand-sub">100% 碳基参数 · 0% 硅基算力</span>
-          )}
         </button>
         <span className="header-spacer" />
         {state.worker.online && (
           <button
             className="worker-status-pill"
-            onClick={() => go("ans")}
+            onClick={() => currentJob ? setTaskOpen(true) : go("ans")}
             title="查看值班工作台"
           >
             <i />
@@ -411,6 +467,8 @@ export function AppShell() {
           <ChatView
             key={chatSession.key}
             startFreshRoom={chatSession.fresh}
+            selectedRoom={selectedRoom}
+            onRoomStarted={() => setChatSession((current) => ({ ...current, fresh: false }))}
             state={state}
             act={act}
             refresh={refresh}
@@ -489,30 +547,32 @@ export function AppShell() {
         <div className="drawer-top">
           <div className="drawer-brand">
             <span className="drawer-wordmark">碳基小模型</span>
-            <span>100% 碳基参数 · 0% 硅基算力</span>
+            <button className="sidebar-collapse-btn" onClick={() => {
+              if (window.matchMedia("(min-width: 900px)").matches) setSidebarCollapsed(true);
+              else setDrawerOpen(false);
+            }} aria-label="收起侧栏">
+              <PanelLeftClose size={18} />
+            </button>
           </div>
           <button
             className="new-chat-btn"
             onClick={startNewChat}
           >
-            <Plus size={19} />
+            <Pencil size={18} />
             <span>新对话</span>
           </button>
         </div>
 
         <div className="drawer-scroll">
-          <div className="drawer-section-label">对话</div>
-          <button
-            className={cn("drawer-role", view === "ask" && "active")}
-            onClick={() => go("ask")}
-          >
-            <MessageCircleMore size={19} />
-            <span>
-              {NAV_LABELS.ask}
-              <small>向碳基小模型提问</small>
-            </span>
-            <ChevronRight size={16} />
-          </button>
+          {NAV_ITEMS.filter((item) => item.view === "search" || item.view === "projects").map((item) => {
+            const Icon = item.icon;
+            return (
+              <button key={item.view} className={cn("drawer-item", view === item.view && "active")} onClick={() => go(item.view)}>
+                <Icon size={18} />
+                <span className="drawer-item-title">{item.label}</span>
+              </button>
+            );
+          })}
           <button
             className={cn("drawer-role", view === "ans" && "active")}
             onClick={() => go("ans")}
@@ -522,11 +582,11 @@ export function AppShell() {
               {NAV_LABELS.ans}
               {currentJob && <small>有新任务正在等你</small>}
             </span>
-            <ChevronRight size={16} />
           </button>
 
-          <div className="drawer-section-label">工作区</div>
-          {NAV_ITEMS.map((item) => {
+          <details className="sidebar-more">
+            <summary><span className="sidebar-more-icon">···</span> 更多工具 <ChevronRight size={14} /></summary>
+            {NAV_ITEMS.filter((item) => !["search", "projects", "settings"].includes(item.view)).map((item) => {
             const Icon = item.icon;
             return (
               <button
@@ -541,23 +601,38 @@ export function AppShell() {
                 )}
               </button>
             );
-          })}
+            })}
+          </details>
 
-          <div className="drawer-motto">
-            <Sparkles size={16} />
-            <span>最古老，也最新鲜的人工智能。</span>
-          </div>
+          <div className="drawer-section-label recent-label">最近对话</div>
+          {rooms.length === 0 && <div className="sidebar-empty">暂无对话</div>}
+          {roomGroups.map((group) => group.rooms.length > 0 && (
+            <div className="sidebar-room-group" key={group.label}>
+              <div className="sidebar-date-label">{group.label}</div>
+              {group.rooms.map((room) => (
+                <button
+                  key={room.id}
+                  className={cn("sidebar-room", view === "ask" && (selectedRoom ?? state.room_id) === room.id && !chatSession.fresh && "active")}
+                  onClick={() => openRoom(room.id)}
+                  title={room.title}
+                >
+                  <span>{room.title}</span>
+                </button>
+              ))}
+            </div>
+          ))}
+
         </div>
         <div className="drawer-user">
-          <BrandMark size="lg">
-            {deviceName.trim().slice(0, 1) || "碳"}
-          </BrandMark>
           <div>
             <strong>{deviceName}</strong>
             <span>
-              {state.device.display_name ? "今日碳基模型" : "匿名体验中"} · {state.online.workers} 位模型在线
+              {state.device.display_name ? "今日碳基模型" : "匿名体验中"}
             </span>
           </div>
+          <button className="icon-btn sidebar-settings" onClick={() => go("settings")} aria-label="设置">
+            <Settings size={19} />
+          </button>
         </div>
         <div className="drawer-foot">
           <Link href="/terms" className="small-text muted">
@@ -566,6 +641,33 @@ export function AppShell() {
           <span className="small-text faint">v1.0</span>
         </div>
       </aside>
+
+      {taskOpen && currentJob && (
+        <div className="task-window-backdrop" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setTaskOpen(false);
+        }}>
+          <section className="task-window" role="dialog" aria-modal="true" aria-label="碳基模型回答窗口">
+            <header className="task-window-header">
+              <div>
+                <strong>碳基模型值班</strong>
+                <span>请在倒计时结束前回答这个问题</span>
+              </div>
+              <button className="icon-btn" onClick={() => setTaskOpen(false)} aria-label="关闭回答窗口">
+                <X size={20} />
+              </button>
+            </header>
+            <WorkerView
+              key={currentJob.id}
+              state={state}
+              act={act}
+              refresh={refresh}
+              notify={notify}
+              onOpenTokens={() => { setTaskOpen(false); go("tokens"); }}
+              taskOnly
+            />
+          </section>
+        </div>
+      )}
 
       <Modal open={gate === "age"} onClose={() => undefined} dismissible={false} className="gate-modal">
         <div className="gate-art">

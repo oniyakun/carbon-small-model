@@ -65,17 +65,6 @@ function unwrap<T>(result: unknown): T {
   return result as T;
 }
 
-function TextAvatar({ size = "md" }: { size?: "sm" | "md" | "lg" }) {
-  return (
-    <span
-      className={`sec-text-avatar sec-text-avatar-${size}`}
-      aria-hidden="true"
-    >
-      碳
-    </span>
-  );
-}
-
 function EmptyState({
   icon,
   title,
@@ -243,7 +232,6 @@ export function HistoryView({
                 <h2>{question.text}</h2>
                 {question.answer ? (
                   <div className="sec-history-answer">
-                    <TextAvatar size="sm" />
                     <div>
                       <strong>
                         {question.answer.is_demo
@@ -507,7 +495,6 @@ export function ProjectsView({
             <ArrowLeft size={20} />
           </button>
           <div className="sec-partner">
-            <TextAvatar />
             <div>
               <strong>{summary?.title || "长期项目"}</strong>
               <span>
@@ -644,9 +631,6 @@ export function ProjectsView({
                 className={`sec-project-message ${isMine ? "owner" : "worker"}`}
               >
                 <div className="sec-message-head">
-                  {message.role === "worker" ? (
-                    <TextAvatar size="sm" />
-                  ) : null}
                   <strong>
                     {message.role === "owner"
                       ? isOwner
@@ -1009,7 +993,6 @@ export function ProjectsView({
                     className="sec-project-card"
                     onClick={() => void openProject(project)}
                   >
-                    <TextAvatar size="lg" />
                     <span className="sec-project-info">
                       <strong>
                         {project.title}
@@ -1046,9 +1029,6 @@ export function ProjectsView({
                     className="sec-project-card"
                     onClick={() => void openProject(project)}
                   >
-                    <span className="sec-user-avatar">
-                      {(project.partner_name || "匿").slice(0, 1)}
-                    </span>
                     <span className="sec-project-info">
                       <strong>
                         {project.title}
@@ -1246,7 +1226,6 @@ export function RankingView({
                 <span className={`sec-rank-no top-${entry.rank <= 3 ? entry.rank : "x"}`}>
                   {entry.rank <= 3 ? ["🥇", "🥈", "🥉"][entry.rank - 1] : entry.rank}
                 </span>
-                <TextAvatar />
                 <div className="sec-rank-name">
                   <strong>
                     {entry.name}

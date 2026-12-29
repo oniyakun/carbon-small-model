@@ -40,6 +40,7 @@ interface WorkerViewProps {
   refresh: () => Promise<void>;
   notify: (message: string, type?: "ok" | "error") => void;
   onOpenTokens: () => void;
+  taskOnly?: boolean;
 }
 
 const MODE_ICONS: Record<Mode, typeof MessageSquareText> = {
@@ -76,6 +77,7 @@ export function WorkerView({
   refresh,
   notify,
   onOpenTokens,
+  taskOnly = false,
 }: WorkerViewProps) {
   const [selectedModes, setSelectedModes] = useState<Mode[]>(
     state.worker.modes.filter((mode) => mode !== "normal"),
@@ -263,8 +265,9 @@ export function WorkerView({
     device.stats_perf ?? Math.min(99.9, 68 + device.stats_likes * 1.7);
 
   return (
-    <div className="view-scroll worker-page">
+    <div className={cn("view-scroll worker-page", taskOnly && "worker-task-window")}>
       <div className="view-page">
+        {!taskOnly && <>
         <header className="page-head worker-head">
           <div>
             <div className="worker-brand-line">
@@ -381,6 +384,7 @@ export function WorkerView({
             </div>
           )}
         </section>
+        </>}
 
         {current ? (
           <section className="task-card card">
@@ -407,7 +411,7 @@ export function WorkerView({
             <div className="task-progress" aria-hidden="true">
               <span
                 className={cn(urgent && "urgent")}
-                style={{ width: `${Math.round(progress * 100)}%` }}
+                style={{ width: `${Math.round((taskOnly ? 1 - progress : progress) * 100)}%` }}
               />
             </div>
 
@@ -481,7 +485,7 @@ export function WorkerView({
               </div>
             </div>
           </section>
-        ) : (
+        ) : !taskOnly ? (
           <section className="worker-idle card">
             <div className="worker-idle-art" aria-hidden="true">
               <div className="idle-orbit">
@@ -544,8 +548,9 @@ export function WorkerView({
               )}
             </div>
           </section>
-        )}
+        ) : null}
 
+        {!taskOnly && <>
         <section className="worker-guide">
           <div className="worker-guide-head">
             <span className="section-kicker">碳基模型守则</span>
@@ -576,6 +581,7 @@ export function WorkerView({
             </button>
           </div>
         </section>
+        </>}
       </div>
 
       {reportOpen && current && (

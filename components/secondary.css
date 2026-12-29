@@ -1902,3 +1902,74 @@
     animation-duration: 2s;
   }
 }
+
+.app-shell .sec-page {
+  width: min(100%, 920px);
+  padding: 24px clamp(16px, 3vw, 28px) 48px;
+}
+
+.app-shell .sec-intro {
+  align-items: flex-start;
+  margin: 0 0 24px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.app-shell .sec-intro h1,
+.app-shell .worker-head h1 {
+  margin: 0 0 6px;
+  font-size: clamp(24px, 3vw, 30px);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.035em;
+}
+
+.app-shell .sec-eyebrow,
+.app-shell .worker-brand-line {
+  display: none;
+}
+
+.app-shell .sec-history-card,
+.app-shell .sec-project-card,
+.app-shell .sec-notification,
+.app-shell .sec-fixed-theme,
+.app-shell .sec-search {
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  box-shadow: none;
+}
+
+.app-shell .sec-project-card:hover {
+  transform: none;
+  background: var(--hov);
+}
+
+.app-shell .sec-stack,
+.app-shell .sec-notification-list,
+.app-shell .sec-search-results,
+.app-shell .sec-project-groups {
+  gap: 8px;
+}
+
+.app-shell .sec-wallet-hero {
+  min-height: 150px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--bg-elevated);
+}
+
+.app-shell .sec-wallet-hero strong {
+  font-size: clamp(36px, 6vw, 52px);
+}
+
+.app-shell .sec-rank-row.me {
+  background: var(--bub);
+  border-color: var(--line);
+}
+
+@media (max-width: 700px) {
+  .app-shell .sec-intro {
+    flex-direction: column;
+  }
+}

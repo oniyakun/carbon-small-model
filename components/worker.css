@@ -1,7 +1,5 @@
 .worker-page {
-  background:
-    radial-gradient(circle at 82% 2%, color-mix(in srgb, #6e7cff 10%, transparent), transparent 30rem),
-    var(--bg);
+  background: var(--bg);
 }
 
 .worker-head {
@@ -1194,5 +1192,115 @@
 
   .photo-preview img {
     max-height: 300px;
+  }
+}
+.worker-page {
+  background: var(--bg);
+}
+
+.app-shell .task-window-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgb(0 0 0 / 65%);
+}
+
+.app-shell .task-window {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 880px);
+  height: min(88dvh, 900px);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+
+.task-window-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.task-window-header strong,
+.task-window-header span {
+  display: block;
+}
+
+.task-window-header strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.task-window-header span {
+  color: var(--mute);
+  font-size: 12px;
+}
+
+.app-shell .worker-task-window {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  background: var(--bg);
+}
+
+.app-shell .worker-task-window .view-page {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 800px);
+  min-height: 100%;
+  padding: 20px;
+}
+
+.app-shell .worker-task-window .task-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.app-shell .worker-task-window .task-question {
+  align-self: flex-end;
+  width: min(100%, 620px);
+  margin: 20px 0 12px;
+}
+
+.app-shell .worker-task-window .task-question blockquote {
+  margin: 0;
+  padding: 14px 18px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--bub);
+}
+
+.app-shell .worker-task-window .answer-tool {
+  margin-top: auto;
+}
+
+.app-shell .worker-task-window .task-safety-actions {
+  order: 2;
+  margin-top: 12px;
+}
+
+@media (max-width: 600px) {
+  .app-shell .task-window-backdrop {
+    padding: 0;
+  }
+
+  .app-shell .task-window {
+    width: 100%;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
   }
 }

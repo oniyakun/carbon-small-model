@@ -753,3 +753,206 @@
     display: none;
   }
 }
+
+.app-shell .chat-view-empty {
+  justify-content: center;
+  padding-bottom: min(8vh, 76px);
+}
+
+.app-shell .chat-view-empty > .view-scroll {
+  height: auto;
+  overflow: visible;
+  flex: none;
+}
+
+.app-shell .chat-view-empty .chat-inner {
+  width: min(100%, 800px);
+  min-height: 0;
+  padding: 0 20px;
+}
+
+.app-shell .chat-view-empty .chat-empty {
+  min-height: 0;
+  padding: 0 0 22px;
+}
+
+.app-shell .chat-empty h1 {
+  margin: 0;
+  font-size: clamp(24px, 3vw, 32px);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.35;
+}
+
+.app-shell .composer-wrap {
+  padding: 8px 20px calc(12px + env(safe-area-inset-bottom));
+  background: var(--bg);
+}
+
+.app-shell .composer {
+  width: min(100%, 760px);
+}
+
+.app-shell .composer-box,
+.app-shell .composer-box:focus-within {
+  border: 1px solid var(--line);
+  border-radius: 26px;
+  background: var(--bub);
+  box-shadow: none;
+  padding: 10px 12px;
+}
+
+.app-shell .composer textarea {
+  padding: 6px 8px;
+  min-height: 36px;
+  font-size: 16px;
+}
+
+.app-shell .composer-tools {
+  gap: 5px;
+}
+
+.app-shell .mode-picker-btn {
+  min-width: 36px;
+  min-height: 36px;
+  justify-content: center;
+  padding: 0 8px;
+  background: transparent;
+  color: var(--mute);
+}
+
+.app-shell .mode-picker-btn svg:first-child {
+  color: inherit;
+}
+
+.app-shell .mode-picker-btn:hover,
+.app-shell .mode-picker-btn.active {
+  background: var(--hov);
+  color: var(--ink);
+}
+
+.app-shell .composer-foot:empty,
+.app-shell .composer-foot:has(> span:empty):not(:has(.composer-new-chat:not(:disabled))) {
+  display: none;
+}
+
+.app-shell .chat-suggestion-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin: 16px 0 0;
+  padding: 0 8px;
+}
+
+.app-shell .chat-suggestion {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--mute);
+  font-size: 14px;
+}
+
+.app-shell .chat-suggestion:hover {
+  background: var(--bub);
+  color: var(--ink);
+  transform: none;
+}
+
+.app-shell .composer-disclaimer {
+  margin-top: 12px;
+}
+
+.app-shell .chat-view-empty .composer-disclaimer {
+  display: none;
+}
+
+.app-shell .chat-answer,
+.app-shell .answer-block {
+  padding-left: 0;
+  gap: 0;
+}
+
+.app-shell .chat-audio-card {
+  grid-template-columns: 1fr;
+}
+
+.app-shell .chat-wait-card,
+.app-shell .chat-expired,
+.app-shell .chat-retry-row {
+  margin-left: 0;
+}
+
+.app-shell .user-bubble {
+  border-radius: 22px;
+}
+
+@media (max-width: 600px) {
+  .app-shell .composer-wrap {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .app-shell .chat-view-empty {
+    padding-bottom: 4vh;
+  }
+}
+
+@media (max-height: 500px) {
+  .app-shell .chat-view-empty {
+    justify-content: flex-start;
+    overflow-y: auto;
+    padding-top: 12px;
+  }
+}
+
+@media (min-width: 700px) {
+  .app-shell .composer-box {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+    align-items: end;
+    column-gap: 4px;
+    border-radius: 30px;
+    padding: 8px 10px;
+  }
+
+  .app-shell .composer-box textarea {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+  }
+
+  .app-shell .composer-tools {
+    display: contents;
+  }
+
+  .app-shell .composer-tools .mode-picker-btn {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .app-shell .composer-tools .composer-spacer {
+    display: none;
+  }
+
+  .app-shell .composer-tools .tool-btn {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .app-shell .composer-tools .thinking-trigger {
+    grid-column: 4;
+    grid-row: 1;
+  }
+
+  .app-shell .composer-tools .send-btn {
+    grid-column: 5;
+    grid-row: 1;
+  }
+
+  .app-shell .composer-foot {
+    grid-column: 1 / -1;
+  }
+}

@@ -249,15 +249,15 @@
 .app-shell[data-theme="dark"],
 .loading-screen[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #171717;
-  --bg-elevated: #1d1d1d;
-  --side: #111111;
-  --bub: #282828;
+  --bg: #101010;
+  --bg-elevated: #1c1c1c;
+  --side: #151515;
+  --bub: #262626;
   --bub-strong: #303030;
-  --ink: #f0f0f0;
-  --mute: #a8a8a8;
-  --faint: #777777;
-  --line: #343434;
+  --ink: #ececec;
+  --mute: #a3a3a3;
+  --faint: #808080;
+  --line: #333333;
   --btn: #f0f0f0;
   --btn-ink: #111111;
   --hov: #2d2d2d;
@@ -469,5 +469,353 @@
   .drawer-top {
     padding-bottom: 8px;
     border-bottom: 1px solid var(--line);
+  }
+}
+
+.app-shell .app-header {
+  height: calc(56px + env(safe-area-inset-top));
+  background: var(--bg);
+  border-bottom: 1px solid transparent;
+  backdrop-filter: none;
+}
+
+.app-shell .app-header.scrolled {
+  border-bottom-color: var(--line);
+}
+
+.app-shell .drawer {
+  background: var(--side);
+  padding: calc(14px + env(safe-area-inset-top)) 12px 12px;
+}
+
+.app-shell .drawer-top {
+  gap: 18px;
+  border: 0;
+  padding: 0;
+}
+
+.app-shell .drawer-brand {
+  padding: 0 10px;
+}
+
+.app-shell .drawer-wordmark {
+  font-size: 17px !important;
+  letter-spacing: 0;
+}
+
+.app-shell .new-chat-btn {
+  min-height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--bub);
+  font-weight: 600;
+}
+
+.app-shell .drawer-scroll {
+  gap: 2px;
+}
+
+.app-shell .drawer-section-label {
+  margin: 18px 10px 6px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.app-shell .drawer-role,
+.app-shell .drawer-item {
+  min-height: 38px;
+  padding: 0 10px;
+  border-radius: 9px;
+  gap: 11px;
+  color: var(--mute);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.app-shell .drawer-role:hover,
+.app-shell .drawer-item:hover,
+.app-shell .drawer-role.active,
+.app-shell .drawer-item.active {
+  background: var(--bub);
+  color: var(--ink);
+}
+
+.app-shell .drawer-role small,
+.app-shell .drawer-role > svg:last-child {
+  display: none;
+}
+
+.app-shell .drawer-user {
+  padding: 12px 10px 4px;
+}
+
+.app-shell .drawer-foot {
+  padding: 6px 10px 0;
+}
+
+.app-shell .credit-pill,
+.app-shell .worker-status-pill {
+  height: 32px;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--mute);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+@media (min-width: 900px) {
+  .app-shell .is-chat-header .brand-btn {
+    visibility: hidden;
+    pointer-events: none;
+  }
+}
+
+.app-shell .drawer-brand {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  padding: 0 4px 0 10px;
+}
+
+.sidebar-collapse-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--mute);
+}
+
+.sidebar-collapse-btn:hover,
+.sidebar-room:hover {
+  background: var(--hov);
+  color: var(--ink);
+}
+
+.app-shell .drawer-top {
+  gap: 12px;
+}
+
+.app-shell .new-chat-btn {
+  background: var(--bub);
+}
+
+.app-shell .drawer-scroll {
+  padding-top: 12px;
+}
+
+.app-shell .drawer-role,
+.app-shell .drawer-item {
+  color: var(--ink);
+}
+
+.sidebar-more summary {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 38px;
+  padding: 0 10px;
+  border-radius: 9px;
+  color: var(--ink);
+  font-size: 14px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.sidebar-more summary::-webkit-details-marker {
+  display: none;
+}
+
+.sidebar-more summary:hover {
+  background: var(--hov);
+}
+
+.sidebar-more summary > svg {
+  margin-left: auto;
+  color: var(--mute);
+}
+
+.sidebar-more[open] summary > svg {
+  transform: rotate(90deg);
+}
+
+.sidebar-more-icon {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  font-weight: 700;
+}
+
+.app-shell .recent-label {
+  margin-top: 24px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  color: var(--mute);
+  font-size: 13px;
+}
+
+.sidebar-room-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sidebar-date-label,
+.sidebar-empty {
+  padding: 7px 10px 3px;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.sidebar-room {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  color: var(--mute);
+  text-align: left;
+  font-size: 14px;
+}
+
+.sidebar-room span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-room.active {
+  background: var(--bub);
+  color: var(--ink);
+}
+
+.app-shell .drawer-user {
+  justify-content: space-between;
+}
+
+.menu-desktop-icon {
+  display: none;
+}
+
+.app-shell {
+  font-size: 14px;
+  line-height: 1.55;
+  letter-spacing: 0;
+}
+
+.app-shell .drawer-wordmark {
+  font-size: 15px !important;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.app-shell .new-chat-btn,
+.app-shell .drawer-role,
+.app-shell .drawer-item,
+.app-shell .sidebar-more summary,
+.app-shell .sidebar-room {
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.app-shell .drawer-section-label,
+.app-shell .sidebar-date-label,
+.app-shell .sidebar-empty,
+.app-shell .drawer-user span,
+.app-shell .drawer-foot {
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+.app-shell .drawer-user strong {
+  font-weight: 500;
+}
+
+.app-shell .chat-empty h1 {
+  font-size: clamp(22px, 2.2vw, 26px);
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.4;
+}
+
+.app-shell .composer textarea {
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: 0;
+}
+
+.app-shell .chat-suggestion {
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.app-shell .answer-text,
+.app-shell .user-bubble {
+  font-size: 14px;
+  line-height: 1.65;
+  letter-spacing: 0;
+}
+
+.app-shell .sec-intro h1,
+.app-shell .worker-head h1,
+.app-shell .page-head h1,
+.app-shell .page-head h2 {
+  font-size: clamp(21px, 2.4vw, 26px);
+  font-weight: 550;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+
+.app-shell .sec-intro p,
+.app-shell .page-head p {
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.app-shell .brand-btn,
+.app-shell .task-window-header strong {
+  font-size: 15px;
+  font-weight: 550;
+  letter-spacing: 0;
+}
+
+@media (min-width: 900px) {
+  .app-shell {
+    padding-left: 264px;
+  }
+
+  .app-shell .drawer {
+    width: 264px;
+  }
+
+  .app-shell.sidebar-collapsed {
+    padding-left: 0;
+  }
+
+  .sidebar-collapsed .drawer {
+    display: none;
+  }
+
+  .sidebar-collapsed .menu-trigger {
+    display: grid;
+  }
+
+  .menu-mobile-icon {
+    display: none;
+  }
+
+  .menu-desktop-icon {
+    display: block;
+  }
+
+  .app-shell.sidebar-collapsed .is-chat-header .brand-btn {
+    visibility: visible;
+    pointer-events: auto;
   }
 }

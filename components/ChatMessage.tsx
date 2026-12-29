@@ -59,7 +59,6 @@ export function ChatMessage({
   const mode = MODES[question.mode] ?? MODES.normal;
   const ModeIcon = MODE_ICONS[question.mode] ?? MessageCircle;
   const duration = answer ? formatDuration(answer, question) : null;
-  const answerMark = (answer?.worker_name || "碳基小模型").trim().slice(0, 1) || "碳";
 
   return (
     <article className="chat-turn">
@@ -77,7 +76,6 @@ export function ChatMessage({
 
       {answer ? (
         <div className="answer-block chat-answer">
-          <span className="text-mark" aria-hidden="true">{answerMark}</span>
           <div className="answer-content">
             <div className="answer-meta">
               <strong>{answer.worker_name || "碳基小模型"}</strong>
@@ -101,7 +99,6 @@ export function ChatMessage({
 
             {answer.audio_url && (
               <div className="chat-audio-card">
-                <span className="text-mark sm" aria-hidden="true">{answerMark}</span>
                 <div>
                   <strong>
                     {answer.voice_effect > 0 ? `变声效果 ${answer.voice_effect}` : "原声"}

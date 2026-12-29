@@ -7,7 +7,6 @@ import {
   Brain,
   Brush,
   Check,
-  ChevronDown,
   CircleStop,
   Copy,
   Dices,
@@ -56,6 +55,8 @@ interface ChatViewProps {
   onOpenProjects: (id?: string) => void;
   notify: (message: string, type?: "ok" | "error") => void;
   startFreshRoom?: boolean;
+  selectedRoom?: string | null;
+  onRoomStarted?: () => void;
 }
 
 const MODE_ICONS = {
@@ -100,7 +101,6 @@ function WaitState({
   return (
     <div className="chat-wait-card">
       <div className="chat-wait-head">
-        <span className="text-mark thinking-mark" aria-hidden="true">碳</span>
         <div>
           <strong>{lines[lineIndex]}</strong>
           <span>
@@ -498,7 +498,6 @@ function RevealDialog({
     <div className="modal-backdrop" role="presentation">
       <div className="modal-card reveal-card" role="dialog" aria-modal="true" aria-label="碳基小模型揭示">
         <div className="reveal-avatar">
-          <span className="text-mark xl" aria-hidden="true">碳</span>
           <span className="reveal-label">100% 碳基参数</span>
         </div>
         <h2>你的算力余额见底了。</h2>
@@ -532,6 +531,8 @@ export function ChatView({
   onOpenProjects,
   notify,
   startFreshRoom = false,
+  selectedRoom = null,
+  onRoomStarted,
 }: ChatViewProps) {
   const [mode, setMode] = useState<Mode>("normal");
   const [level, setLevel] = useState(3);
@@ -556,13 +557,14 @@ export function ChatView({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const questions = useMemo(() => {
-    const roomQuestions = state.room_id
-      ? state.questions.filter((question) => question.room_id === state.room_id)
+    const roomId = selectedRoom ?? state.room_id;
+    const roomQuestions = roomId
+      ? state.questions.filter((question) => question.room_id === roomId)
       : [];
     return [...roomQuestions].sort(
       (left, right) => Date.parse(left.created_at) - Date.parse(right.created_at),
     );
-  }, [state.questions, state.room_id]);
+  }, [selectedRoom, state.questions, state.room_id]);
 
   const visibleQuestions = useMemo(
     () => (forceNewRoom ? [] : questions),
@@ -637,12 +639,13 @@ export function ChatView({
           level,
           demo: Boolean(options?.demo),
           newRoom: forceNewRoom,
-          roomId: forceNewRoom ? null : state.room_id,
+          roomId: forceNewRoom ? null : selectedRoom ?? state.room_id,
           context: contextIds,
         });
         if (!options?.demo) {
           setText("");
           setForceNewRoom(false);
+          onRoomStarted?.();
         }
         await refresh();
       } catch {
@@ -660,10 +663,12 @@ export function ChatView({
       mode,
       modeConfig,
       notify,
+      onRoomStarted,
       refresh,
       state.device.adult,
       state.device.credits,
       state.room_id,
+      selectedRoom,
       text,
     ],
   );
@@ -775,7 +780,7 @@ export function ChatView({
   };
 
   return (
-    <div className="chat-view">
+    <div className={cn("chat-view", visibleQuestions.length === 0 && "chat-view-empty")}>
       <div className="view-scroll" onClick={() => {
         setModeOpen(false);
         setThinkingOpen(false);
@@ -784,35 +789,7 @@ export function ChatView({
           {visibleQuestions.length === 0 ? (
             <section className="empty-hero chat-empty">
               <div className="empty-hero-inner">
-                <div className="tagline-pill">
-                  <i />
-                  100% 碳基参数 · 0% 硅基算力
-                </div>
-                <div className="chat-hero-wordmark">碳基小模型</div>
                 <h1>今天想问点什么？</h1>
-                <p>由真实碳基小模型为你生成回答，也会认真露馅。</p>
-                <div className="chat-suggestion-row">
-                  {["用三句话安慰今天有点累的人", "画一只正在值班的碳基小模型", "讲一个三句话悬疑故事"].map(
-                    (suggestion, index) => (
-                      <button
-                        key={suggestion}
-                        className="chat-suggestion"
-                        onClick={() => {
-                          setMode(index === 1 ? "draw" : "normal");
-                          setText(suggestion);
-                          textareaRef.current?.focus();
-                        }}
-                      >
-                        {index === 1 ? <Brush size={15} /> : <Sparkles size={15} />}
-                        {suggestion}
-                      </button>
-                    ),
-                  )}
-                </div>
-                <div className="chat-live-stats">
-                  <span><i /> {state.online.workers} 位模型值班中</span>
-                  <span>{state.online.askers} 位人类正在排队</span>
-                </div>
               </div>
             </section>
           ) : (
@@ -885,7 +862,7 @@ export function ChatView({
 
       <div className="composer-wrap" onClick={(event) => event.stopPropagation()}>
         <div className="composer">
-          {!hasWorkers && !latestPending && (
+          {!hasWorkers && !latestPending && visibleQuestions.length > 0 && (
             <div className="chat-model-pool-notice">
               <span>
                 <CircleStop size={15} />
@@ -992,28 +969,17 @@ export function ChatView({
 
             <div className="composer-tools">
               <button
-                className={cn("tool-btn", modeOpen && "active")}
-                onClick={() => {
-                  setModeOpen((value) => !value);
-                  setThinkingOpen(false);
-                }}
-                aria-label="选择输出模式"
-                aria-expanded={modeOpen}
-              >
-                <Plus size={21} />
-              </button>
-              <button
-                className="mode-picker-btn"
+                className={cn("mode-picker-btn", modeOpen && "active")}
                 onClick={() => {
                   setModeOpen((value) => !value);
                   setThinkingOpen(false);
                 }}
                 style={{ "--mode-color": modeConfig.color } as CSSProperties}
+                aria-label="选择输出模式"
+                aria-expanded={modeOpen}
               >
-                <ModeIcon size={16} />
-                <span>{modeConfig.shortLabel}</span>
-                <small>{modeConfig.cost} 算力</small>
-                <ChevronDown size={13} />
+                {mode === "normal" ? <Plus size={21} /> : <ModeIcon size={17} />}
+                {mode !== "normal" && <span>{modeConfig.shortLabel}</span>}
               </button>
               <div className="composer-spacer" />
               <button
@@ -1050,7 +1016,7 @@ export function ChatView({
               </button>
             </div>
             <div className="composer-foot">
-              <span>{`${text.length}/200 字 · 真人模型可能说错，但不会偷偷训练你`}</span>
+              <span>{text.length > 0 ? `${text.length}/200 字` : ""}</span>
               <button
                 className="composer-new-chat"
                 onClick={startNewRoom}
@@ -1060,6 +1026,26 @@ export function ChatView({
               </button>
             </div>
           </div>
+          {visibleQuestions.length === 0 && (
+            <div className="chat-suggestion-row">
+              {["安慰一下今天有点累的人", "画一只值班的碳基小模型", "讲一个悬疑故事"].map(
+                (suggestion, index) => (
+                  <button
+                    key={suggestion}
+                    className="chat-suggestion"
+                    onClick={() => {
+                      setMode(index === 1 ? "draw" : "normal");
+                      setText(suggestion);
+                      textareaRef.current?.focus();
+                    }}
+                  >
+                    {index === 1 ? <Brush size={15} /> : <Sparkles size={15} />}
+                    {suggestion}
+                  </button>
+                ),
+              )}
+            </div>
+          )}
           <p className="composer-disclaimer">
             碳基小模型由真实用户扮演，请勿透露敏感个人信息。
           </p>
