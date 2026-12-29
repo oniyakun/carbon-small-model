@@ -4,6 +4,8 @@
 
 本项目复刻并中文化了 [nisemono-ai.pages.dev](https://nisemono-ai.pages.dev/) 的核心产品体验，基于 Next.js、Vercel 与 Supabase，支持用户作为提问者或“值班模型”参与问答。
 
+线上站点：[carbon-small-model-oniyas-projects.vercel.app](https://carbon-small-model-oniyas-projects.vercel.app)
+
 ## 已实现功能
 
 - **对话问答**：新建对话、连续追问、随机问题、思考档位、等待与揭示动画。
