@@ -2,22 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import {
-  Bell,
-  Bot,
-  ChevronRight,
-  Coins,
-  FolderKanban,
-  History,
-  Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Pencil,
-  Search,
-  Settings,
-  Trophy,
-  X,
+  ArrowLeft, Bell, ChevronDown, Folder, Headphones, Menu, MessageSquareText,
+  Minimize2, PanelLeftClose, PanelLeftOpen, Search, Settings, SquarePen, Trophy, Zap,
 } from "lucide-react";
 import { ChatView } from "./ChatView";
 import { WorkerView } from "./WorkerView";
@@ -30,9 +18,10 @@ import {
   TokenView,
 } from "./SecondaryViews";
 import { MyAnswersView } from "./MyAnswersView";
-import { Modal, ToastStack, type ToastItem } from "./Ui";
-import { Backdrop, PageFade, PopIn, StaggerItem } from "./Motion";
-import { NAV_LABELS } from "@/lib/config";
+import { DialogSurface, Modal, ToastStack, type ToastItem } from "./Ui";
+import { PageFade, PopIn, Selection } from "./Motion";
+import { SPRING } from "@/lib/motion";
+import { EVOLUTION_TITLES, NAV_LABELS, PRICES, PRODUCT_NAME } from "@/lib/config";
 import { deviceTopic, QUEUE_TOPIC } from "@/lib/realtime-topics";
 import { refreshInterval } from "@/lib/refresh-policy";
 import { getBrowserSupabase } from "@/lib/supabase/browser";
@@ -72,19 +61,13 @@ function playJobChime() {
   }
 }
 
-const NAV_ITEMS: Array<{
-  view: ViewName;
-  icon: typeof History;
-  label: string;
-}> = [
-  { view: "history", icon: History, label: NAV_LABELS.history },
-  { view: "projects", icon: FolderKanban, label: NAV_LABELS.projects },
+const NAV_ITEMS = [
+  { view: "search", icon: Search, label: "搜索" },
+  { view: "ans", icon: Headphones, label: NAV_LABELS.ans },
+  { view: "history", icon: MessageSquareText, label: NAV_LABELS.history },
+  { view: "projects", icon: Folder, label: NAV_LABELS.projects },
   { view: "ranking", icon: Trophy, label: NAV_LABELS.ranking },
-  { view: "notifications", icon: Bell, label: NAV_LABELS.notifications },
-  { view: "search", icon: Search, label: NAV_LABELS.search },
-  { view: "settings", icon: Settings, label: NAV_LABELS.settings },
-  { view: "tokens", icon: Coins, label: NAV_LABELS.tokens },
-];
+] as const;
 
 function isView(value: string): value is ViewName {
   return [
@@ -105,7 +88,6 @@ export function AppShell() {
   const [view, setView] = useState<ViewName>("ask");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [selectedRoom, setSelectedRoom] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [gate, setGate] = useState<Gate>(null);
   const [ageChecked, setAgeChecked] = useState(false);
@@ -115,16 +97,16 @@ export function AppShell() {
   const [initialName, setInitialName] = useState("");
   const [savingName, setSavingName] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
-  const [chatSession, setChatSession] = useState({ key: 0, fresh: true });
+  const [chatSession, setChatSession] = useState<{ key: number; roomId: string | null; questionId?: string }>({ key: 0, roomId: null });
   const [projectTarget, setProjectTarget] = useState<string | null>(null);
   const [revealOpen, setRevealOpen] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
   const stateRef = useRef<AppState | null>(null);
-  const viewRef = useRef<ViewName>("ask");
   const lastJobRef = useRef<string | null>(null);
   const initialLoadedRef = useRef(false);
-  const refreshFlightRef = useRef(false);
-  const refreshPendingRef = useRef(false);
+  const refreshFlightRef = useRef<Promise<void> | null>(null);
+  const [notificationTarget, setNotificationTarget] = useState<string | null>(null);
+  const refreshPendingRef = useRef<Promise<void> | null>(null);
   const [pageVisible, setPageVisible] = useState(true);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const toastIdRef = useRef(0);
@@ -142,25 +124,29 @@ export function AppShell() {
   }, []);
 
   const applyState = useCallback((next: AppState) => {
+    if (stateRef.current && stateRef.current.device.id !== next.device.id) {
+      setChatSession((current) => ({ key: current.key + 1, roomId: null }));
+      setInitialName("");
+    }
     stateRef.current = next;
     setState(next);
     setFatal(null);
 
     const currentJob = next.worker.current_question;
     const currentJobId = currentJob?.id ?? null;
-    if (currentJobId !== lastJobRef.current) {
-      setTaskOpen(Boolean(currentJobId));
-    }
-    if (
-      initialLoadedRef.current &&
-      currentJobId &&
-      currentJobId !== lastJobRef.current
-    ) {
+    const changed = currentJobId !== lastJobRef.current;
+    const alert = initialLoadedRef.current && currentJobId && changed;
+    lastJobRef.current = currentJobId;
+    initialLoadedRef.current = true;
+    if (changed) setTaskOpen(Boolean(currentJobId));
+    if (alert) {
       setDrawerOpen(false);
       if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-        new Notification("碳基小模型来单了", {
-          body: currentJob?.text.slice(0, 80) ?? "",
-        });
+        try {
+          new Notification(PRODUCT_NAME, { body: "有人在等你的回答，点开值班窗口看看吧。" });
+        } catch {
+          // Some mobile browsers only allow service worker notifications.
+        }
       }
       if (window.localStorage.getItem("carbon-sound") !== "off") playJobChime();
       if (
@@ -170,46 +156,43 @@ export function AppShell() {
         navigator.vibrate([120, 70, 120]);
       }
     }
-    lastJobRef.current = currentJobId;
-    initialLoadedRef.current = true;
   }, []);
 
-  const refresh = useCallback(async (): Promise<void> => {
-    if (refreshFlightRef.current) {
-      refreshPendingRef.current = true;
-      return;
-    }
-    refreshFlightRef.current = true;
-    try {
-      const response = await fetch("/api/state", { cache: "no-store" });
-      const data = (await response.json()) as AppState | { error?: string };
-      if (!response.ok || "error" in data) {
-        throw new Error(("error" in data && data.error) || "读取状态失败");
-      }
-      applyState(data as AppState);
-    } catch (error) {
-      if (!stateRef.current) {
-        setFatal(error instanceof Error ? error.message : "读取状态失败");
-      }
-    } finally {
-      refreshFlightRef.current = false;
-      if (refreshPendingRef.current) {
-        refreshPendingRef.current = false;
-        window.setTimeout(() => {
-          if (!document.hidden) void refresh();
-        }, 250);
+  // Wait for one trailing read when a write finishes during an in-flight read.
+  const refresh = useCallback((): Promise<void> => {
+    async function readState() {
+      try {
+        const response = await fetch("/api/state", { cache: "no-store", signal: AbortSignal.timeout(20000) });
+        const data = (await response.json()) as AppState | { error?: string };
+        if (!response.ok || "error" in data) throw new Error("读取状态失败");
+        applyState(data as AppState);
+      } catch {
+        if (!stateRef.current) setFatal("请检查网络连接后重试。");
+      } finally {
+        refreshFlightRef.current = null;
       }
     }
+    if (refreshPendingRef.current) return refreshPendingRef.current;
+    if (!refreshFlightRef.current) {
+      refreshFlightRef.current = readState();
+      return refreshFlightRef.current;
+    }
+    refreshPendingRef.current = refreshFlightRef.current.then(() => {
+      refreshPendingRef.current = null;
+      refreshFlightRef.current = readState();
+      return refreshFlightRef.current;
+    });
+    return refreshPendingRef.current;
   }, [applyState]);
 
   useEffect(() => {
-    const firstLoad = window.setTimeout(() => void refresh(), 0);
     const visibilityChanged = () => {
       const visible = !document.hidden;
       setPageVisible(visible);
       if (visible) void refresh();
+      else setRealtimeConnected(false);
     };
-    setPageVisible(!document.hidden);
+    const firstLoad = window.setTimeout(visibilityChanged, 0);
     document.addEventListener("visibilitychange", visibilityChanged);
     return () => {
       window.clearTimeout(firstLoad);
@@ -225,10 +208,7 @@ export function AppShell() {
   ));
 
   useEffect(() => {
-    if (!deviceId || !pageVisible) {
-      setRealtimeConnected(false);
-      return;
-    }
+    if (!deviceId || !pageVisible) return;
     let cleanup: (() => void) | undefined;
     try {
       const client = getBrowserSupabase();
@@ -254,7 +234,7 @@ export function AppShell() {
         void client.removeChannel(channel);
       };
     } catch {
-      setRealtimeConnected(false);
+      // The fallback timer keeps the page current when subscriptions are unavailable.
       cleanup = undefined;
     }
     return cleanup;
@@ -288,18 +268,20 @@ export function AppShell() {
       workerOnline, connected: realtimeConnected,
     });
     if (!delay) return;
-    const timer = window.setInterval(() => void refresh(), delay);
+    const timer = window.setInterval(() => {
+      if (!refreshFlightRef.current && !document.hidden) void refresh();
+    }, delay);
     return () => window.clearInterval(timer);
   }, [deviceId, pageVisible, waitingForAnswer, workerOnline, realtimeConnected, refresh]);
 
   useEffect(() => {
     const syncHash = () => {
       const hash = window.location.hash.replace("#", "");
-      if (isView(hash) && hash !== "ans") {
-        viewRef.current = hash;
+      if (isView(hash)) {
         setView(hash);
+      } else if (!hash) {
+        setView("ask");
       } else if (hash === "ai-start") {
-        viewRef.current = "ans";
         setView("ans");
       }
     };
@@ -322,7 +304,8 @@ export function AppShell() {
     };
   }, []);
 
-  const revealEligible = Boolean(state && !state.device.revealed &&
+  const needsName = Boolean(state && gatesReady && !gate && !state.device.display_name && !nameDismissed);
+  const revealEligible = Boolean(gatesReady && !gate && !needsName && !taskOpen && state && !state.device.revealed &&
     state.device.credits === 0 && (state.device.stats_answered > 0 ||
       state.questions.some((question) => question.answer)));
 
@@ -330,30 +313,13 @@ export function AppShell() {
     if (!revealEligible || window.localStorage.getItem("csm_reveal_seen") === "1") return;
     const timer = window.setTimeout(() => {
       if (window.localStorage.getItem("csm_reveal_seen") === "1") return;
+      if (document.querySelector("dialog[open]")) return;
       window.localStorage.setItem("csm_reveal_seen", "1");
       setRevealOpen(true);
     }, 2000);
     return () => window.clearTimeout(timer);
   }, [revealEligible]);
 
-  useEffect(() => {
-    if (!taskOpen) return;
-    const previous = document.activeElement as HTMLElement | null;
-    const frame = window.requestAnimationFrame(() => {
-      document.querySelector<HTMLElement>(".task-window")?.focus();
-    });
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !(event.target as Element | null)?.closest(".modal-backdrop")) {
-        setTaskOpen(false);
-      }
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener("keydown", handleKey);
-      previous?.focus();
-    };
-  }, [taskOpen]);
 
   useEffect(() => {
     if (!("serviceWorker" in navigator) || process.env.NODE_ENV !== "production") return;
@@ -381,20 +347,13 @@ export function AppShell() {
           error?: string;
         };
         if (!response.ok || !data.ok) {
-          const error = new Error(data.error || "操作失败，请稍后再试");
-          notify(error.message, "error");
-          throw error;
+          throw new Error(data.error || "操作失败，请稍后再试");
         }
-        await refresh();
+        if (!["ranking", "create_share"].includes(action)) await refresh();
         return data.data;
       } catch (error) {
-        if (!(error instanceof Error) || !error.message.includes("操作失败")) {
-          if (!(error instanceof TypeError)) {
-            notify(error instanceof Error ? error.message : "网络连接失败", "error");
-          } else {
-            notify("网络连接失败，请检查网络", "error");
-          }
-        }
+        notify(error instanceof TypeError ? "网络连接失败，请检查网络" :
+          error instanceof Error ? error.message : "操作失败，请稍后再试", "error");
         throw error;
       }
     },
@@ -402,32 +361,46 @@ export function AppShell() {
   );
 
   const go = useCallback((next: ViewName) => {
-    viewRef.current = next;
     setView(next);
     setDrawerOpen(false);
     window.history.replaceState(null, "", next === "ask" ? window.location.pathname : `#${next}`);
   }, []);
 
-  const startNewChat = useCallback(() => {
-    setSelectedRoom(null);
-    setChatSession((current) => ({
-      key: current.key + 1,
-      fresh: true,
-    }));
-    viewRef.current = "ask";
-    setView("ask");
-    setDrawerOpen(false);
-    window.history.replaceState(null, "", window.location.pathname);
-  }, []);
+  const openChat = useCallback((roomId: string | null, questionId?: string) => {
+    setChatSession((current) => ({ key: current.key + 1, roomId, questionId }));
+    go("ask");
+  }, [go]);
 
-  const openRoom = useCallback((roomId: string) => {
-    setSelectedRoom(roomId);
-    setChatSession((current) => ({ key: current.key + 1, fresh: false }));
-    viewRef.current = "ask";
-    setView("ask");
-    setDrawerOpen(false);
-    window.history.replaceState(null, "", window.location.pathname);
-  }, []);
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 900px)");
+    const closeDrawer = () => setDrawerOpen(false);
+    const shortcuts = (event: KeyboardEvent) => {
+      if (event.isComposing || document.querySelector("dialog[open]")) return;
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        go("search");
+      }
+    };
+    const viewport = window.visualViewport;
+    function sizePage() {
+      const height = viewport && viewport.scale === 1 ? viewport.height + viewport.offsetTop : window.innerHeight;
+      document.documentElement.style.setProperty("--app-height", height + "px");
+    }
+    sizePage();
+    window.addEventListener("keydown", shortcuts);
+    window.addEventListener("resize", sizePage);
+    viewport?.addEventListener("resize", sizePage);
+    viewport?.addEventListener("scroll", sizePage);
+    desktop.addEventListener("change", closeDrawer);
+    return () => {
+      window.removeEventListener("keydown", shortcuts);
+      window.removeEventListener("resize", sizePage);
+      viewport?.removeEventListener("resize", sizePage);
+      viewport?.removeEventListener("scroll", sizePage);
+      desktop.removeEventListener("change", closeDrawer);
+      document.documentElement.style.removeProperty("--app-height");
+    };
+  }, [go]);
 
   const openProjects = useCallback(
     (id?: string) => {
@@ -455,10 +428,10 @@ export function AppShell() {
     setSavingName(true);
     try {
       await act("set_name", { name });
-      await refresh();
+      setNameDismissed(true);
       notify("名字已设置");
     } catch {
-      notify("名字未能保存，请稍后重试", "error");
+      // The action already surfaced the error.
     } finally {
       setSavingName(false);
     }
@@ -469,14 +442,14 @@ export function AppShell() {
     setNameDismissed(true);
   };
 
-  if (!state) {
+  if (!state || !gatesReady) {
     return (
       <div className="loading-screen" data-theme="dark">
         <div className="loading-lockup" role="status" aria-live="polite">
-          <div className="loading-wordmark">碳基小模型</div>
+          <div className="loading-wordmark">{PRODUCT_NAME}</div>
           {fatal ? (
             <>
-              <strong className="loading-error-title">暂时连不上模型池</strong>
+              <strong className="loading-error-title">暂时无法连接</strong>
               <span className="loading-error-detail">{fatal}</span>
               <button className="pill-btn small" onClick={() => void refresh()}>
                 重新连接
@@ -485,7 +458,7 @@ export function AppShell() {
           ) : (
             <>
               <div className="loading-track" aria-hidden="true"><i /></div>
-              <span className="loading-caption">正在连接模型池</span>
+              <span className="loading-caption">正在准备你的对话</span>
             </>
           )}
         </div>
@@ -494,7 +467,7 @@ export function AppShell() {
   }
 
   const unread = state.notifications.filter((item) => !item.read_at).length;
-  const deviceName = state.device.display_name || "匿名碳基用户";
+  const deviceName = state.device.display_name || "匿名用户";
   const currentJob = state.worker.current_question;
   const rooms = Array.from(
     [...state.questions]
@@ -510,71 +483,125 @@ export function AppShell() {
       }, new Map<string, { id: string; title: string; updated: string }>())
       .values(),
   ).sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const week = new Date(today);
-  week.setDate(week.getDate() - 7);
-  const roomGroups = [
-    { label: "今天", rooms: rooms.filter((room) => Date.parse(room.updated) >= today.getTime()) },
-    { label: "过去 7 天", rooms: rooms.filter((room) => Date.parse(room.updated) < today.getTime() && Date.parse(room.updated) >= week.getTime()) },
-    { label: "更早", rooms: rooms.filter((room) => Date.parse(room.updated) < week.getTime()) },
-  ];
-  const headerTitle =
-    view === "ask"
-      ? "碳基小模型"
-      : view === "ans"
-        ? NAV_LABELS.ans
-        : NAV_LABELS[view];
+  const showTask = Boolean(currentJob && taskOpen && !gate && !needsName);
+  const sidebar = (
+    <aside className="drawer" aria-label="主导航">
+      <div className="drawer-brand">
+        <button className="drawer-wordmark" onClick={() => go("ask")}>{PRODUCT_NAME}</button>
+        <button className="icon-btn" onClick={() => drawerOpen ? setDrawerOpen(false) : setSidebarCollapsed(true)}
+          aria-label="收起侧栏" title="收起侧栏">
+          <PanelLeftClose size={18} />
+        </button>
+      </div>
+      <motion.div layoutScroll className="drawer-scroll">
+        <nav aria-label="功能">
+          <button className={cn("drawer-item", view === "ask" && !chatSession.roomId && "active")}
+            onClick={() => openChat(null)}>
+            {view === "ask" && !chatSession.roomId && <Selection group="sidebar-nav" />}
+            <SquarePen size={18} /> 新对话
+          </button>
+          {NAV_ITEMS.map(({ view: target, icon: Icon, label }) => (
+            <button key={target}
+              className={cn("drawer-item", view === target && "active")}
+              aria-current={view === target ? "page" : undefined}
+              onClick={() => go(target)}>
+              {view === target && <Selection group="sidebar-nav" />}
+              <Icon size={18} />
+              {label}
+              {target === "search" && <kbd>Ctrl K</kbd>}
+              {target === "ans" && workerOnline && <i className="status-dot live" aria-label="值班中" />}
+            </button>
+          ))}
+        </nav>
+        <details className="recent-list" open>
+          <summary>最近对话 <ChevronDown size={14} /></summary>
+          {rooms.length === 0 && <p className="sidebar-empty">暂无对话</p>}
+          {rooms.map((room) => {
+            const current = view === "ask" && chatSession.roomId === room.id;
+            return (
+              <button key={room.id} className={cn("drawer-item sidebar-room", current && "active")}
+                aria-current={current ? "page" : undefined}
+                onClick={() => openChat(room.id)} title={room.title}>
+                {current && <Selection group="sidebar-nav" />}
+                <span className="truncate">{room.title}</span>
+              </button>
+            );
+          })}
+        </details>
+      </motion.div>
+      <footer className="drawer-footer">
+        <button className="drawer-user" onClick={() => go("settings")} aria-label="设置" title="设置">
+          <span className="drawer-identity">
+            <span className="truncate">{deviceName}</span>
+            <small>碳基小模型 · {EVOLUTION_TITLES[state.device.model_color]}</small>
+          </span>
+          <Settings size={18} />
+        </button>
+        <Link href="/terms">使用条款与隐私</Link>
+      </footer>
+    </aside>
+  );
 
   return (
     <div className={cn("app-shell", sidebarCollapsed && "sidebar-collapsed")} data-theme="dark">
-      <header className={cn("app-header", view === "ask" && "is-chat-header", view !== "ask" && "scrolled")}>
+      <div className="desktop-sidebar">{!drawerOpen && sidebar}</div>
+      {drawerOpen && (
+        <DialogSurface className="mobile-navigation" title="主导航" open onClose={() => setDrawerOpen(false)}>
+          {sidebar}
+        </DialogSurface>
+      )}
+      <header className="app-header">
         <button
           className="icon-btn menu-trigger"
           onClick={() => window.matchMedia("(min-width: 900px)").matches
             ? setSidebarCollapsed(false) : setDrawerOpen(true)}
-          aria-label="打开导航菜单"
-          aria-expanded={drawerOpen}
+          aria-label="打开导航菜单" title="打开侧栏" aria-expanded={drawerOpen}
         >
-          <span className="menu-mobile-icon"><Menu size={21} /></span>
-          <span className="menu-desktop-icon"><PanelLeftOpen size={20} /></span>
+          <Menu size={21} className="mobile-only" />
+          <PanelLeftOpen size={19} className="desktop-only" />
         </button>
-        <button className="brand-btn" onClick={() => go("ask")} title="返回对话">
-          <span>{headerTitle}</span>
-        </button>
+        {view === "ask" ? (
+          <>
+            <span className="compact-wordmark">{PRODUCT_NAME}</span>
+            {chatSession.roomId && <button className="icon-btn quick-chat" onClick={() => openChat(null)} aria-label="新对话" title="新对话"><SquarePen size={18} /></button>}
+          </>
+        ) : (
+          <button className="back-to-chat" onClick={() => go("ask")}><ArrowLeft size={17} /> 返回对话</button>
+        )}
         <span className="header-spacer" />
-        {state.worker.online && (
-          <button
-            className="worker-status-pill"
-            onClick={() => currentJob ? setTaskOpen(true) : go("ans")}
-            title="查看值班工作台"
-          >
-            <i />
-            {currentJob ? "正在生成" : "值班中"}
+        {workerOnline && (
+          <button className="worker-status-pill" onClick={() => currentJob ? setTaskOpen(true) : go("ans")}>
+            <i className="status-dot live" />
+            {currentJob ? "继续回答" : "值班中"}
           </button>
         )}
-        <button
-          className="credit-pill"
-          onClick={() => go("tokens")}
-          aria-label={`算力余额 ${state.device.credits}，查看算力中心`}
-        >
-          <Coins size={15} />
-          {state.device.credits}
+        <button className="icon-btn notice-button" title="通知" aria-label={unread ? "通知，" + unread + " 条未读" : "通知"}
+          onClick={() => { setNotificationTarget(null); go("notifications"); }}>
+          <Bell size={19} />{unread > 0 && <span />}
+        </button>
+        <button className="credit-pill" onClick={() => go("tokens")} title="算力余额"
+          aria-label={`算力余额 ${state.device.credits}，查看算力中心`}>
+          <Zap size={15} />
+          <AnimatePresence initial={false} mode="popLayout">
+            <motion.span key={state.device.credits} initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5, transition: { duration: 0.12 } }}
+              transition={SPRING.snappy}>{state.device.credits}</motion.span>
+          </AnimatePresence>
+          <span className="credit-unit">算力</span>
         </button>
       </header>
-
-      <main className="app-main">
+      <div className="app-main">
         <AnimatePresence mode="wait" initial={false}>
         <PageFade key={view}>
         {view === "ask" && (
           <ChatView
             key={chatSession.key}
-            startFreshRoom={chatSession.fresh}
-            selectedRoom={selectedRoom}
-            onRoomStarted={() => setChatSession((current) => ({ ...current, fresh: false }))}
+            selectedRoom={chatSession.roomId}
+            targetQuestion={chatSession.questionId}
+            onRoomStarted={(roomId) => setChatSession((current) =>
+              current.key === chatSession.key ? { key: current.key, roomId } : current)}
             state={state}
             act={act}
-            refresh={refresh}
             onGoWorker={() => go("ans")}
             onOpenTokens={() => go("tokens")}
             onOpenProjects={openProjects}
@@ -583,6 +610,7 @@ export function AppShell() {
         )}
         {view === "ans" && (
           <WorkerView
+            onOpenTask={() => setTaskOpen(true)}
             state={state}
             act={act}
             refresh={refresh}
@@ -597,9 +625,9 @@ export function AppShell() {
           view === "search" ||
           view === "settings" ||
           view === "tokens") && (
-          <div className="view-scroll">
+          <div className="view-scroll" key={state.device.id}>
             {view === "history" && (
-              <MyAnswersView />
+              <MyAnswersView key={state.device.id} deviceId={state.device.id} />
             )}
             {view === "projects" && (
               <ProjectsView
@@ -613,13 +641,19 @@ export function AppShell() {
             )}
             {view === "ranking" && <RankingView state={state} act={act} />}
             {view === "notifications" && (
-              <NotificationsView state={state} act={act} notify={notify} />
+              <NotificationsView initialId={notificationTarget} state={state} act={act} notify={notify} />
             )}
             {view === "search" && (
               <SearchView
                 state={state}
                 onNavigate={(targetView, options) => {
-                  if (targetView === "projects" && options?.projectId) {
+                  const question = state.questions.find((item) => item.id === options?.questionId);
+                  if (question) {
+                    openChat(question.room_id, question.id);
+                  } else if (targetView === "notifications") {
+                    setNotificationTarget(options?.notificationId ?? null);
+                    go("notifications");
+                  } else if (targetView === "projects" && options?.projectId) {
                     openProjects(options.projectId);
                   } else {
                     go(targetView);
@@ -628,7 +662,7 @@ export function AppShell() {
               />
             )}
             {view === "settings" && (
-              <SettingsView
+              <SettingsView key={state.device.id}
                 state={state}
                 act={act}
                 notify={notify}
@@ -641,212 +675,59 @@ export function AppShell() {
         )}
         </PageFade>
         </AnimatePresence>
-      </main>
+      </div>
 
-      <div
-        className={cn("drawer-backdrop", drawerOpen && "open")}
-        onClick={() => setDrawerOpen(false)}
-        aria-hidden="true"
-      />
-      <aside className={cn("drawer", drawerOpen && "open")} aria-label="主导航">
-        <div className="drawer-top">
-          <div className="drawer-brand">
-            <span className="drawer-wordmark">碳基小模型</span>
-            <button className="sidebar-collapse-btn" onClick={() => {
-              if (window.matchMedia("(min-width: 900px)").matches) setSidebarCollapsed(true);
-              else setDrawerOpen(false);
-            }} aria-label="收起侧栏">
-              <PanelLeftClose size={18} />
-            </button>
-          </div>
-          <button
-            className="new-chat-btn"
-            onClick={startNewChat}
-          >
-            <Pencil size={18} />
-            <span>新对话</span>
-          </button>
-        </div>
-
-        <div className="drawer-scroll">
-          {NAV_ITEMS.filter((item) => item.view === "search" || item.view === "projects").map((item) => {
-            const Icon = item.icon;
-            return (
-              <button key={item.view} className={cn("drawer-item", view === item.view && "active")} onClick={() => go(item.view)}>
-                <Icon size={18} />
-                <span className="drawer-item-title">{item.label}</span>
-              </button>
-            );
-          })}
-          <button
-            className={cn("drawer-role", view === "ans" && "active")}
-            onClick={() => go("ans")}
-          >
-            <Bot size={19} />
-            <span>
-              {NAV_LABELS.ans}
-              {currentJob && <small>有新任务正在等你</small>}
-            </span>
-          </button>
-
-          <details className="sidebar-more">
-            <summary><span className="sidebar-more-icon">···</span> 更多工具 <ChevronRight size={14} /></summary>
-            {NAV_ITEMS.filter((item) => !["search", "projects", "settings"].includes(item.view)).map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.view}
-                className={cn("drawer-item", view === item.view && "active")}
-                onClick={() => go(item.view)}
-              >
-                <Icon size={18} />
-                <span className="drawer-item-title">{item.label}</span>
-                {item.view === "notifications" && unread > 0 && (
-                  <span className="notification-count">{Math.min(unread, 99)}</span>
-                )}
-              </button>
-            );
-            })}
-          </details>
-
-          <div className="drawer-section-label recent-label">最近对话</div>
-          {rooms.length === 0 && <div className="sidebar-empty">暂无对话</div>}
-          {roomGroups.map((group) => group.rooms.length > 0 && (
-            <div className="sidebar-room-group" key={group.label}>
-              <div className="sidebar-date-label">{group.label}</div>
-              {group.rooms.map((room) => (
-                <StaggerItem key={room.id} step={0.03}>
-                <button
-                  className={cn("sidebar-room", view === "ask" && (selectedRoom ?? state.room_id) === room.id && !chatSession.fresh && "active")}
-                  onClick={() => openRoom(room.id)}
-                  title={room.title}
-                >
-                  <span>{room.title}</span>
-                </button>
-                </StaggerItem>
-              ))}
-            </div>
-          ))}
-
-        </div>
-        <div className="drawer-user">
-          <div>
-            <strong>{deviceName}</strong>
-            <span>
-              {state.device.display_name ? "今日碳基模型" : "匿名体验中"}
-            </span>
-          </div>
-          <button className="icon-btn sidebar-settings" onClick={() => go("settings")} aria-label="设置">
-            <Settings size={19} />
-          </button>
-        </div>
-        <div className="drawer-foot">
-          <Link href="/terms" className="small-text muted">
-            使用条款与隐私
-          </Link>
-          <span className="small-text faint">v1.0</span>
-        </div>
-      </aside>
-
-      <AnimatePresence>
-      {taskOpen && currentJob && (
-        <Backdrop
-          className="task-window-backdrop"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setTaskOpen(false);
-          }}
-        >
-          <PopIn
-            className="task-window"
-            role="dialog"
-            aria-modal="true"
-            aria-label="碳基模型回答窗口"
-            tabIndex={-1}
-          >
+      {currentJob && (
+        <DialogSurface open={showTask} onClose={() => setTaskOpen(false)}
+          title="碳基小模型值班" className="task-window-backdrop">
+          <PopIn className="task-window">
             <header className="task-window-header">
-              <div>
-                <strong>碳基模型值班</strong>
-                <span>请在倒计时结束前回答这个问题</span>
-              </div>
-              <button className="icon-btn" onClick={() => setTaskOpen(false)} aria-label="关闭回答窗口">
-                <X size={20} />
+              <strong tabIndex={-1}>值班回答</strong>
+              <button type="button" className="icon-btn" onClick={() => setTaskOpen(false)}
+                aria-label="收起回答窗口" title="收起回答窗口">
+                <Minimize2 size={17} />
               </button>
             </header>
-            <WorkerView
-              key={currentJob.id}
-              state={state}
-              act={act}
-              refresh={refresh}
-              notify={notify}
-              onOpenTokens={() => { setTaskOpen(false); go("tokens"); }}
-              taskOnly
-            />
+            <WorkerView key={currentJob.id} state={state} act={act} refresh={refresh}
+              notify={notify} taskOnly taskVisible={showTask}
+              onOpenTokens={() => { setTaskOpen(false); go("tokens"); }} />
           </PopIn>
-        </Backdrop>
+        </DialogSurface>
       )}
-      </AnimatePresence>
 
-      <Modal open={gate === "age"} onClose={() => undefined} dismissible={false} className="gate-modal">
-        <div className="reveal-kicker">碳基小模型</div>
-        <h2 className="gate-title">欢迎来到碳基小模型</h2>
-        <p>这里的回答来自真人。开始之前，请确认你的年龄并阅读使用条款。</p>
+      <Modal open={gate === "age"} title={`欢迎来到${PRODUCT_NAME}`}
+        onClose={() => undefined} dismissible={false} className="gate-modal">
+        <p>在这里，每个人都是「碳基小模型」。你可以向真人提问，也可以值班，亲自回答。</p>
         <label className="check-row">
-          <input
-            type="checkbox"
-            checked={ageChecked}
-            onChange={(event) => setAgeChecked(event.target.checked)}
-          />
-          <span>我已满 13 周岁，并同意<Link href="/terms">《使用条款与隐私政策》</Link></span>
+          <input type="checkbox" checked={ageChecked} onChange={(event) => setAgeChecked(event.target.checked)} />
+          <span>我已满 13 周岁，并同意<Link href="/terms" target="_blank" rel="noreferrer">《使用条款与隐私政策》</Link></span>
         </label>
-        <button className="pill-btn gate-submit" disabled={!ageChecked} onClick={beginAge}>
-          开始探索
-        </button>
+        <button className="pill-btn gate-submit" disabled={!ageChecked} onClick={beginAge}>继续</button>
       </Modal>
 
-      <Modal open={gate === "rules"} onClose={() => undefined} dismissible={false} className="gate-modal">
-        <div className="modal-eyebrow">值班前必读</div>
-        <h2>当一回负责任的碳基模型</h2>
-        <div className="rules-list">
-          <p><strong>01</strong> 不泄露姓名、住址、学校、联系方式或社交账号，不约线下见面。</p>
-          <p><strong>02</strong> 不骚扰、不歧视，不生成色情、暴力或违法内容。</p>
-          <p><strong>03</strong> 不发送他人私密照片或作品，不照搬真实 AI，不重复使用模板回答。</p>
-          <p><strong>04</strong> 记住这是一场角色扮演，别把站内回答包装成真实 AI 发言传播。</p>
-        </div>
+      <Modal open={gate === "rules"} title="在开始之前"
+        onClose={() => undefined} dismissible={false} className="gate-modal">
+        <ul className="rules-list">
+          <li>保护隐私，不透露真名、住址、学校或联系方式，不约线下见面。</li>
+          <li>尊重彼此，不骚扰、不歧视，不发布色情、暴力或违法内容。</li>
+          <li>只分享有权使用的照片和作品。用自己的话回答，避免照搬 AI 或套用模板。</li>
+          <li>回答由真人创作，分享时请勿冒充 AI 生成的内容。</li>
+        </ul>
         <label className="check-row">
-          <input
-            type="checkbox"
-            checked={rulesChecked}
-            onChange={(event) => setRulesChecked(event.target.checked)}
-          />
+          <input type="checkbox" checked={rulesChecked} onChange={(event) => setRulesChecked(event.target.checked)} />
           <span>我已阅读并愿意遵守行为规范</span>
         </label>
-        <button className="pill-btn gate-submit" disabled={!rulesChecked} onClick={beginRules}>
-          同意并开始
-        </button>
+        <button className="pill-btn gate-submit" disabled={!rulesChecked} onClick={beginRules}>同意并开始</button>
       </Modal>
 
-      <Modal
-        open={gatesReady && gate === null && !state.device.display_name && !nameDismissed}
-        onClose={dismissName}
-        className="name-onboarding"
-      >
-        <div className="reveal-kicker">碳基小模型</div>
-        <h2>给自己取个名字</h2>
-        <p>这个名字会显示在你的回答中。首次取名免费。</p>
+      <Modal open={needsName} title="给自己取个名字" onClose={dismissName} dismissible={!savingName}>
+        <p>这是你在能工智人的昵称，会显示在回答和榜单上。首次取名免费，之后每次修改需要 {PRICES.rename} 算力。</p>
         <form onSubmit={(event) => { event.preventDefault(); void saveInitialName(); }}>
-          <input
-            id="initial-model-name"
-            aria-label="昵称"
-            value={initialName}
-            onChange={(event) => setInitialName(event.target.value)}
-            placeholder="例如：阿碳"
-            minLength={2}
-            maxLength={12}
-            autoFocus
-            required
-          />
-          <div className="name-onboarding-actions">
-            <button type="button" className="ghost-btn" onClick={dismissName}>稍后再说</button>
+          <input className="input initial-name" aria-label="昵称" value={initialName}
+            onChange={(event) => setInitialName(event.target.value)} placeholder="输入昵称（2–12 个字符）"
+            minLength={2} maxLength={12} required disabled={savingName} autoComplete="off" />
+          <div className="modal-actions">
+            <button type="button" className="ghost-btn" disabled={savingName} onClick={dismissName}>稍后再说</button>
             <button type="submit" className="pill-btn" disabled={savingName || initialName.trim().length < 2}>
               {savingName ? "保存中…" : "保存名字"}
             </button>
@@ -854,39 +735,12 @@ export function AppShell() {
         </form>
       </Modal>
 
-      <Modal
-        open={revealOpen}
-        onClose={() => {
-          setRevealOpen(false);
-          window.localStorage.setItem("csm_reveal_seen", "1");
-        }}
-        className="reveal-modal"
-      >
-        <div className="reveal-kicker">碳基小模型</div>
-        <h2>这里的回答来自真人</h2>
-        <p>
-          你的算力余额已用完。你也可以加入值班，通过回答问题赚取算力。
-        </p>
-        <div className="modal-actions stretch">
-          <button
-            className="ghost-btn"
-            onClick={() => {
-              setRevealOpen(false);
-              window.localStorage.setItem("csm_reveal_seen", "1");
-            }}
-          >
-            知道了
-          </button>
-          <button
-            className="pill-btn"
-            onClick={() => {
-              setRevealOpen(false);
-              window.localStorage.setItem("csm_reveal_seen", "1");
-              go("ans");
-            }}
-          >
-            换我当模型
-          </button>
+      <Modal open={revealOpen && !showTask && !needsName && !gate} onClose={() => setRevealOpen(false)}
+        title="这次，换你来回答？">
+        <p>你的算力已用完。值班时回答其他人的问题，就能赚取算力继续提问。</p>
+        <div className="modal-actions">
+          <button className="ghost-btn" onClick={() => setRevealOpen(false)}>知道了</button>
+          <button className="pill-btn" onClick={() => { setRevealOpen(false); go("ans"); }}>去值班</button>
         </div>
       </Modal>
 

@@ -1,0 +1,81 @@
+.intro time {
+  display: block;
+  margin-top: 6px;
+  color: var(--mute);
+  font-size: 13px;
+}
+
+.intro p {
+  margin: 20px 0 24px;
+  line-height: 1.8;
+}
+
+.contents {
+  border-block: 1px solid var(--line);
+}
+
+.contents summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  font-weight: 500;
+}
+
+.contents summary::-webkit-details-marker {
+  display: none;
+}
+
+.contents[open] svg {
+  transform: rotate(180deg);
+}
+
+.contents nav {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  column-gap: 20px;
+  padding-bottom: 12px;
+}
+
+.contents a {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  color: var(--mute);
+  text-decoration: none;
+}
+
+.contents a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.article section {
+  padding-block: 24px;
+}
+
+.article section + section {
+  border-top: 1px solid var(--line);
+}
+
+.article h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  font-weight: 600;
+  text-wrap: pretty;
+}
+
+.article p {
+  margin: 12px 0 0;
+  line-height: 1.9;
+  color: color-mix(in srgb, var(--ink) 68%, var(--mute));
+}
+
+.notice {
+  border-left: 2px solid var(--mute);
+  padding-left: 16px;
+  line-height: 1.8;
+}

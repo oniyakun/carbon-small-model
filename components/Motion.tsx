@@ -6,13 +6,12 @@ import {
   useReducedMotion,
   type HTMLMotionProps,
 } from "motion/react";
-import type { ReactNode } from "react";
+import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import {
   DUR,
   EASE_OUT,
   RISE,
-  STAGGER_STEP,
-  hoverTransition,
+  overlayTransition,
   pageTransition,
   riseTransition,
   SPRING,
@@ -22,7 +21,7 @@ import { cn } from "@/lib/utils";
 type MotionDivProps = HTMLMotionProps<"div">;
 
 export function MotionProvider({ children }: { children: ReactNode }) {
-  return <MotionConfig reducedMotion="user">{children}</MotionConfig>;
+  return <MotionConfig reducedMotion="user" transition={overlayTransition}>{children}</MotionConfig>;
 }
 
 export function PageFade({
@@ -36,8 +35,8 @@ export function PageFade({
       className={cn("motion-page", className)}
       initial={reduce ? { opacity: 0 } : { opacity: 0, y: RISE.md }}
       animate={{ opacity: 1, y: 0 }}
-      exit={reduce ? { opacity: 0 } : { opacity: 0, y: -RISE.sm }}
-      transition={reduce ? { duration: 0.2 } : pageTransition}
+      exit={{ opacity: 0, transition: { duration: reduce ? 0 : 0.1 } }}
+      transition={reduce ? { duration: 0 } : pageTransition}
       {...rest}
     >
       {children}
@@ -69,52 +68,21 @@ export function RiseIn({
   );
 }
 
-export function StaggerItem({
-  children,
-  className,
-  index = 0,
-  step = STAGGER_STEP,
-  ...rest
-}: MotionDivProps & { children: ReactNode; index?: number; step?: number }) {
+// Move only the selection surface. Text, focus outlines and hit targets stay fixed.
+export function Selection({ group }: { group: string }) {
   const reduce = useReducedMotion();
-  if (reduce) {
-    return (
-      <motion.div className={className} initial={false} {...rest}>
-        {children}
-      </motion.div>
-    );
-  }
   return (
-    <motion.div
-      className={className}
-      initial={{ opacity: 0, y: RISE.md }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: "-40px" }}
-      transition={{ ...riseTransition, delay: Math.min(index, 8) * step }}
-      {...rest}
-    >
-      {children}
-    </motion.div>
+    <motion.span aria-hidden className="selection-surface"
+      layoutId={reduce ? undefined : group} transition={SPRING.snappy} />
   );
 }
 
-export function HoverLift({
-  children,
-  className,
-  lift = 2,
-  ...rest
-}: MotionDivProps & { children: ReactNode; lift?: number }) {
-  const reduce = useReducedMotion();
+export function Choice({ group, children, ...props }: ComponentPropsWithoutRef<"button"> & { group: string }) {
   return (
-    <motion.div
-      className={className}
-      whileHover={reduce ? undefined : { y: -lift }}
-      whileTap={reduce ? undefined : { scale: 0.995 }}
-      transition={hoverTransition}
-      {...rest}
-    >
+    <button {...props} type="button" className={cn("motion-choice", props.className)}>
+      {props["aria-pressed"] === true && <Selection group={group} />}
       {children}
-    </motion.div>
+    </button>
   );
 }
 
@@ -129,27 +97,8 @@ export function PopIn({
       className={className}
       initial={reduce ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.97 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={reduce ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.98 }}
-      transition={reduce ? { duration: DUR.press } : SPRING.snappy}
-      {...rest}
-    >
-      {children}
-    </motion.div>
-  );
-}
-
-export function Backdrop({
-  children,
-  className,
-  ...rest
-}: MotionDivProps & { children: ReactNode }) {
-  return (
-    <motion.div
-      className={className}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.22, ease: EASE_OUT }}
+      exit={{ opacity: 0, scale: reduce ? 1 : 0.985, transition: { duration: reduce ? 0 : DUR.exit, ease: EASE_OUT } }}
+      transition={reduce ? { duration: 0 } : SPRING.snappy}
       {...rest}
     >
       {children}

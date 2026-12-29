@@ -1,40 +1,29 @@
 "use client";
 
-/* eslint-disable @next/next/no-img-element */
-
 import {
-  Activity,
-  AlarmClock,
-  Ban,
-  CheckCircle2,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
   Clock3,
   Flag,
-  Headphones,
-  History,
   Image as ImageIcon,
+  LoaderCircle,
   MessageSquareText,
-  Mic2,
-  Palette,
+  Mic,
+  PenLine,
   Power,
-  RefreshCw,
   ShieldCheck,
   SkipForward,
-  Sparkles,
-  TriangleAlert,
-  UserCheck,
-  Wifi,
-  X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
-import {
-  MODES,
-  MODE_ORDER,
-  REPORT_REASONS,
-  type Mode,
-} from "@/lib/config";
-import type { AppState } from "@/lib/types";
-import { ago, cn, formatNumber, modeLabel } from "@/lib/utils";
-import { AnswerTools, type AnswerSubmission } from "./AnswerTools";
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { SPRING } from "@/lib/motion";
+import { MODES, MODE_ORDER, REPORT_REASONS, type Mode } from "@/lib/config";
+import type { AppState, QuestionRecord } from "@/lib/types";
+import { cn, formatNumber, formatTime } from "@/lib/utils";
+import { AnswerImage, AnswerTools, type AnswerSubmission } from "./AnswerTools";
+import { PageIntro } from "./SecondaryUi";
+import { Modal } from "./Ui";
 import "./worker.css";
 
 interface WorkerViewProps {
@@ -43,19 +32,17 @@ interface WorkerViewProps {
   refresh: () => Promise<void>;
   notify: (message: string, type?: "ok" | "error") => void;
   onOpenTokens: () => void;
+  onOpenTask?: () => void;
   taskOnly?: boolean;
+  taskVisible?: boolean;
 }
 
-const MODE_ICONS: Record<Mode, typeof MessageSquareText> = {
-  normal: MessageSquareText,
-  photo: ImageIcon,
-  draw: Palette,
-  voice: Mic2,
+const SKILLS = {
+  normal: { Icon: MessageSquareText, hint: "用文字回答，默认开启" },
+  photo: { Icon: ImageIcon, hint: "拍照或从相册选择图片" },
+  draw: { Icon: PenLine, hint: "在画布上自由绘制" },
+  voice: { Icon: Mic, hint: "录制最多 30 秒的语音" },
 };
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : "操作失败，请稍后重试";
-}
 
 function privacySafeText(text: string, mutes: string[]) {
   let safe = text;
@@ -69,609 +56,340 @@ function privacySafeText(text: string, mutes: string[]) {
 
 function formatCountdown(seconds: number) {
   const clamped = Math.max(0, Math.ceil(seconds));
-  return `${Math.floor(clamped / 60)
-    .toString()
-    .padStart(2, "0")}:${(clamped % 60).toString().padStart(2, "0")}`;
+  const minutes = String(Math.floor(clamped / 60)).padStart(2, "0");
+  return minutes + ":" + String(clamped % 60).padStart(2, "0");
 }
 
-export function WorkerView({
-  state,
-  act,
-  refresh,
-  notify,
-  onOpenTokens,
-  taskOnly = false,
-}: WorkerViewProps) {
-  const [selectedModes, setSelectedModes] = useState<Mode[]>(
-    state.worker.modes.filter((mode) => mode !== "normal"),
-  );
-  const [switching, setSwitching] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [now, setNow] = useState(0);
-  const [reportOpen, setReportOpen] = useState(false);
-  const [reportReason, setReportReason] = useState(REPORT_REASONS.question[0]);
-  const [reportBlock, setReportBlock] = useState(false);
-  const [reporting, setReporting] = useState(false);
-  const [skipping, setSkipping] = useState(false);
-
-  const current = state.worker.current_question;
-  const online = state.worker.online;
-  const device = state.device;
-
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 500);
-    const kick = setTimeout(() => setNow(Date.now()), 0);
-    return () => {
-      clearInterval(timer);
-      clearTimeout(kick);
-    };
-  }, []);
-
-  const remaining = current?.deadline
-    ? (new Date(current.deadline).getTime() - now) / 1000
-    : 0;
-  const urgent = remaining > 0 && remaining <= 10;
-
-  const progress = (() => {
-    if (!current?.deadline || !current.assigned_at) return 0;
-    const start = new Date(current.assigned_at).getTime();
-    const end = new Date(current.deadline).getTime();
-    if (end <= start) return 0;
-    return Math.max(0, Math.min(1, 1 - (end - now) / (end - start)));
-  })();
-
-  const context = state.worker.context ?? [];
-
-  const maskedQuestion = current
-    ? privacySafeText(current.text, state.mutes)
-    : "";
-  const hasMaskedWords = maskedQuestion !== current?.text;
-
-  async function persistModes(nextModes: Mode[], nextOnline = online) {
-    await act("toggle_worker", {
-      online: nextOnline,
-      modes: ["normal", ...nextModes],
-    });
+export function WorkerView(props: WorkerViewProps) {
+  const current = props.state.worker.current_question;
+  if (props.taskOnly) {
+    return current && <WorkerTask key={current.id} {...props} current={current} />;
   }
+  return <WorkerDesk {...props} />;
+}
 
-  async function toggleMode(mode: Mode) {
-    if (switching || online || mode === "normal") return;
-    if (device.restricted) {
-      notify("你的工作权限目前仅开放文字任务", "error");
+function WorkerDesk({ state, act, notify, onOpenTask, onOpenTokens }: WorkerViewProps) {
+  const { device, worker, queue } = state;
+  const { online, current_question: current } = worker;
+  const [switching, setSwitching] = useState(false);
+  const [confirmation, setConfirmation] = useState<Mode | "online" | "leave" | null>(null);
+  const modes: Mode[] = device.restricted ? ["normal"] : worker.modes;
+  const needsAge = (mode: Mode) => MODES[mode].adult && !device.adult;
+  const modesEnabled = (mode: Mode) => mode === "normal" || modes.includes(mode);
+
+  async function change(choice: Mode | "online" | "leave", confirmed = false) {
+    if (switching) return;
+    const isMode = choice !== "online" && choice !== "leave";
+    const enabling = isMode && !modesEnabled(choice);
+    const requiresAge = choice === "online" ? modes.some(needsAge) : enabling && needsAge(choice);
+    if (!confirmed && (requiresAge || (choice === "leave" && current))) {
+      setConfirmation(choice);
       return;
     }
-    if (MODES[mode].adult && !device.adult) {
-      const ok = window.confirm(
-        "图片与语音消息属于成人模式。请确认你已满 18 周岁，是否继续登记并启用？",
-      );
-      if (!ok) return;
-      setSwitching(true);
-      try {
-        await act("set_adult");
-        await refresh();
-      } catch (error) {
-        notify(errorMessage(error), "error");
-        setSwitching(false);
-        return;
-      } finally {
-        setSwitching(false);
-      }
-    }
-    const next = selectedModes.includes(mode)
-      ? selectedModes.filter((item) => item !== mode)
-      : [...selectedModes, mode];
-    setSelectedModes(next);
+    const next = !isMode ? modes : enabling
+      ? [...modes, choice]
+      : modes.filter((mode) => mode !== choice);
     setSwitching(true);
     try {
-      await persistModes(next, false);
-      await refresh();
-    } catch (error) {
-      setSelectedModes(selectedModes);
-      notify(errorMessage(error), "error");
+      if (requiresAge) await act("set_adult");
+      await act("toggle_worker", { online: choice === "online", modes: next });
+      if (!isMode) notify(choice === "online" ? "已开始值班" : "已结束值班");
+      setConfirmation(null);
+    } catch {
+      // The shell displays the server error, keeping the saved selection intact.
     } finally {
       setSwitching(false);
     }
   }
-
-  async function toggleOnline() {
-    if (switching) return;
-    setSwitching(true);
-    try {
-      if (!online) {
-        const needsAdult = selectedModes.some((mode) => MODES[mode].adult);
-        if (needsAdult && !device.adult) {
-          const ok = window.confirm(
-            "你选择了图片或语音消息技能。请确认你已满 18 周岁，继续后将登记成人状态。",
-          );
-          if (!ok) return;
-          await act("set_adult");
-        }
-      }
-      await persistModes(selectedModes, !online);
-      await refresh();
-      notify(
-        online
-          ? "已结束值班，未完成的任务会回到模型池。"
-          : "已开始值班，正在接入碳基模型池。",
-      );
-    } catch (error) {
-      notify(errorMessage(error), "error");
-    } finally {
-      setSwitching(false);
-    }
-  }
-
-  async function skipCurrent() {
-    if (!current || skipping) return;
-    setSkipping(true);
-    try {
-      await act("skip_job", { questionId: current.id });
-      notify("已跳过，这道题会转给下一位碳基模型。");
-      await refresh();
-    } catch (error) {
-      notify(errorMessage(error), "error");
-    } finally {
-      setSkipping(false);
-    }
-  }
-
-  async function submitAnswer(payload: AnswerSubmission) {
-    if (!current) return;
-    setSubmitting(true);
-    try {
-      await act("answer", { questionId: current.id, ...payload });
-      notify("模型输出已提交，算力奖励已到账。", "ok");
-      await refresh();
-    } catch (error) {
-      notify(errorMessage(error), "error");
-      throw error;
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function submitReport() {
-    if (!current || reporting) return;
-    setReporting(true);
-    try {
-      await act("report_question", {
-        questionId: current.id,
-        reason: reportReason,
-        block: reportBlock,
-      });
-      notify(
-        reportBlock
-          ? "已举报并停止响应这位用户。"
-          : "已收到举报，这道题将不再向你派发。",
-      );
-      setReportOpen(false);
-      await skipCurrent();
-    } catch (error) {
-      notify(errorMessage(error), "error");
-    } finally {
-      setReporting(false);
-    }
-  }
-
-  const performance =
-    device.stats_perf ?? Math.min(99.9, 68 + device.stats_likes * 1.7);
 
   return (
-    <div className={cn("view-scroll worker-page", taskOnly && "worker-task-window")}>
-      <div className="view-page">
-        {!taskOnly && <>
-        <header className="page-head worker-head">
-          <div>
-            <div className="worker-brand-line">
-              <span className="tagline-pill">
-                <i />
-                100% 碳基参数 · 0% 硅基算力
-              </span>
-            </div>
-            <h1>作为碳基小模型值班</h1>
-            <p>套上硅基外壳，用真实的人类脑回路完成模型输出。</p>
-          </div>
-          <button
-            className={cn("worker-power", online && "online")}
-            disabled={switching}
-            onClick={() => void toggleOnline()}
-            type="button"
-          >
-            {switching ? (
-              <RefreshCw className="spin" size={20} />
-            ) : (
-              <Power size={20} />
-            )}
-            <span>
-              <strong>{online ? "结束值班" : "开始值班"}</strong>
-              <small>{online ? "正在接入模型池" : "离线待命"}</small>
-            </span>
-          </button>
-        </header>
+    <div className="view-scroll worker-page">
+      <main className="view-page sec-page worker-desk">
+        <PageIntro
+          title="模型值班"
+          description="轮到你值班了。用自己的话，回答另一个人的问题。"
+          actions={
+            <button
+              className={cn("worker-power", online ? "ghost-btn" : "pill-btn")}
+              disabled={switching}
+              onClick={() => void change(online ? "leave" : "online")}
+              type="button"
+            >
+              {switching ? <LoaderCircle className="worker-spin" size={16} /> : <Power size={16} />}
+              {online ? "结束值班" : "开始值班"}
+            </button>
+          }
+        />
 
-        <section className="worker-dashboard" aria-label="值班状态">
-          <div className={cn("worker-status-card", online && "is-online")}>
-            <div className="worker-status-icon">
-              <Wifi size={22} />
-            </div>
-            <div>
-              <span>当前状态</span>
-              <strong>{online ? "值班中 · 等待派单" : "已下班 · 自由碳基生命"}</strong>
-              <small>
-                {online
-                  ? `模型池内有 ${state.online.workers} 位碳基模型 · ${state.queue.waiting} 个问题等待`
-                  : "上线后将按技能接取真实提问"}
-              </small>
-            </div>
+        <div className={cn("worker-presence", online && "is-online")}>
+          <div role="status">
+            <strong><i aria-hidden="true" />{current ? "有问题待回答" : online ? "正在等待新问题" : "未值班"}</strong>
+            <p>
+              {current
+                ? MODES[current.mode].shortLabel + " · " + privacySafeText(current.text, state.mutes)
+                : online
+                  ? `${state.online.workers} 人值班 · ${queue.waiting} 个问题排队${queue.est_seconds > 0 ? " · 预计等待 " + queue.est_seconds + " 秒" : ""}`
+                  : "开始值班后，请保持页面在前台。新问题会自动弹出，回答后可获得算力。"}
+            </p>
           </div>
-          <div className="stat-grid worker-stat-grid">
-            <div className="stat-card">
-              <span>处理件数</span>
-              <strong>{formatNumber(device.stats_answered)}</strong>
-            </div>
-            <div className="stat-card">
-              <span>累计获赞</span>
-              <strong>{formatNumber(device.stats_likes)}</strong>
-            </div>
-            <div className="stat-card">
-              <span>伪推理性能</span>
-              <strong>{performance.toFixed(1)}%</strong>
-            </div>
-          </div>
-        </section>
+          {current && <button className="pill-btn small" onClick={onOpenTask}>继续回答</button>}
+        </div>
 
-        <section className="worker-skills card">
+        <section className="worker-section">
           <div className="worker-section-head">
-            <div>
-              <span className="section-kicker">值班技能</span>
-              <h2>选择你的模型能力</h2>
-            </div>
-            <span className="worker-mode-note">
-              {online ? "结束值班后可修改" : "文字能力默认开启"}
-            </span>
+            <h2>回答方式</h2>
+            <span>{online ? "下班后可调整" : "可多选"}</span>
           </div>
           <div className="worker-mode-grid">
             {MODE_ORDER.map((mode) => {
-              const Icon = MODE_ICONS[mode];
-              const alwaysOn = mode === "normal";
-              const enabled = alwaysOn || selectedModes.includes(mode);
-              const restricted = Boolean(device.restricted && mode !== "normal");
-              const adultLocked = Boolean(MODES[mode].adult && !device.adult);
+              const { Icon, hint } = SKILLS[mode];
+              const restricted = device.restricted && mode !== "normal";
+              const enabled = modesEnabled(mode);
               return (
                 <button
                   aria-pressed={enabled}
                   className={cn("worker-skill", enabled && "enabled")}
-                  disabled={alwaysOn || online || switching || restricted}
+                  disabled={mode === "normal" || online || switching || restricted}
                   key={mode}
-                  onClick={() => void toggleMode(mode)}
+                  onClick={() => void change(mode)}
                   type="button"
                 >
-                  <span
-                    className="worker-skill-icon"
-                    style={{ color: MODES[mode].color }}
-                  >
-                    <Icon size={19} />
-                  </span>
+                  <Icon size={18} aria-hidden="true" />
                   <span className="worker-skill-copy">
-                    <strong>{MODES[mode].label}</strong>
-                    <small>
-                      {restricted
-                        ? "当前权限不支持"
-                        : adultLocked
-                          ? "需确认 18+"
-                          : MODES[mode].description}
-                    </small>
+                    <strong>{MODES[mode].shortLabel}</strong>
+                    <small>{restricted ? "当前不可用" : needsAge(mode) ? "需确认年满 18 周岁" : hint}</small>
                   </span>
-                  <span className="skill-indicator">
-                    {enabled ? <CheckCircle2 size={17} /> : <span />}
+                  <span className="skill-indicator" aria-hidden="true">
+                    <AnimatePresence initial={false}>
+                      {enabled && (
+                        <motion.span initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
+                          exit={{ scale: 0.65, opacity: 0, transition: { duration: 0.12 } }}
+                          transition={SPRING.snappy}>
+                          <Check size={13} strokeWidth={3} />
+                        </motion.span>
+                      )}
+                    </AnimatePresence>
                   </span>
                 </button>
               );
             })}
           </div>
-          {device.restricted && (
-            <div className="worker-warning">
-              <TriangleAlert size={17} />
-              你的账号因举报记录被限制，目前只能接收文字问题。
-            </div>
-          )}
+          {device.restricted && <p>受举报记录影响，你目前只能接收文字问题。</p>}
         </section>
-        </>}
 
-        {current ? (
-          <section className="task-card card">
-            <div className="task-topline">
-              <div className="task-mode">
-                {(() => {
-                  const Icon = MODE_ICONS[current.mode];
-                  return <Icon color={MODES[current.mode].color} size={18} />;
-                })()}
-                <span>{modeLabel(current.mode)}</span>
-                <span className="task-reward">
-                  <Sparkles size={13} />
-                  基础奖励 +{current.reward} 算力
-                </span>
-              </div>
-              <div
-                aria-label={`剩余 ${formatCountdown(remaining)}`}
-                className={cn("task-timer", urgent && "urgent")}
-              >
-                <Clock3 size={17} />
-                <strong>{formatCountdown(remaining)}</strong>
-              </div>
-            </div>
-            <div className="task-progress" aria-hidden="true">
-              <span
-                className={cn(urgent && "urgent")}
-                style={{ width: `${Math.round((taskOnly ? 1 - progress : progress) * 100)}%` }}
-              />
-            </div>
+        <section className="worker-section">
+          <div className="worker-section-head">
+            <h2>值班记录</h2>
+            <button onClick={onOpenTokens} type="button">我的算力 <ArrowUpRight size={15} /></button>
+          </div>
+          <dl className="worker-totals">
+            <div><dt>累计回答</dt><dd>{formatNumber(device.stats_answered)}</dd></div>
+            <div><dt>获得点赞</dt><dd>{formatNumber(device.stats_likes)}</dd></div>
+            <div><dt>模型表现</dt><dd>{device.stats_perf == null ? "—" : device.stats_perf.toFixed(1) + "%"}</dd></div>
+          </dl>
+        </section>
+        <details className="worker-guide">
+          <summary><ShieldCheck size={17} />值班须知<ChevronDown size={16} /></summary>
+          <ul>
+            <li>用自己的话回答，不复制其他 AI 的回复。</li>
+            <li>请保护隐私，避免透露真实姓名、住址、学校和联系方式。</li>
+            <li>遇到骚扰、违法或索取隐私的请求，请举报并跳过。</li>
+          </ul>
+        </details>
+      </main>
+      <Modal
+        open={confirmation !== null}
+        title={confirmation === "leave" ? "结束值班？" : "确认年龄"}
+        className="worker-dialog"
+        dismissible={!switching}
+        onClose={() => setConfirmation(null)}
+      >
+        <p>{confirmation === "leave"
+          ? "当前问题将转交给其他值班员，未提交的回答会被清除。"
+          : "图片和语音回答仅限年满 18 周岁的用户开启。确认后，下次无需重复确认。"}</p>
+        <div className="modal-actions">
+          <button type="button" className="ghost-btn" disabled={switching} onClick={() => setConfirmation(null)}>取消</button>
+          <button type="button" className="pill-btn" disabled={switching} onClick={() => confirmation && void change(confirmation, true)}>
+            {confirmation === "leave" ? "结束值班" : "我已满 18 周岁"}
+          </button>
+        </div>
+      </Modal>
+    </div>
+  );
+}
 
-            {context.length > 0 && (
-              <div className="task-thread">
-                <div className="task-thread-head">
-                  <History size={14} />
-                  这轮对话之前的 {context.length} 条内容
+function WorkerTask({
+  state, act, refresh, notify, current, taskVisible = true,
+}: WorkerViewProps & { current: QuestionRecord }) {
+  const [now, setNow] = useState(() => Date.now());
+  const [busy, setBusy] = useState<"answer" | "report" | "skip" | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState(REPORT_REASONS.question[0]);
+  const [reportBlock, setReportBlock] = useState(false);
+  const timeline = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
+  const deadline = Date.parse(current.deadline ?? "");
+  const start = Date.parse(current.assigned_at ?? current.created_at);
+  const remaining = Number.isFinite(deadline) ? Math.max(0, (deadline - now) / 1000) : 0;
+  const fraction = deadline > start ? Math.min(1, remaining * 1000 / (deadline - start)) : 0;
+  const expired = remaining <= 0;
+  const { Icon } = SKILLS[current.mode];
+  const question = privacySafeText(current.text, state.mutes);
+  const context = state.worker.context ?? [];
+
+  useEffect(() => {
+    if (expired) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, [expired]);
+
+  useEffect(() => {
+    if (!expired || busy || document.hidden) return;
+    void refresh();
+  }, [expired, busy, refresh]);
+
+  useEffect(() => {
+    const el = timeline.current;
+    if (!el) return;
+    if (!taskVisible) {
+      el.querySelectorAll("audio").forEach((audio) => audio.pause());
+      return;
+    }
+    followLatest.current = true;
+    el.scrollTop = el.scrollHeight;
+    const observer = new ResizeObserver(() => {
+      if (followLatest.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    el.querySelectorAll(".task-thread-turn").forEach((turn) => observer.observe(turn));
+    return () => observer.disconnect();
+  }, [taskVisible, context.length]);
+
+  async function submitAnswer(payload: AnswerSubmission) {
+    if (busy || expired || Date.now() >= deadline) return;
+    setBusy("answer");
+    try {
+      await act("answer", { questionId: current.id, ...payload });
+      notify("回答已发送，奖励已到账");
+    } catch {
+      // Preserve the answer on failure. The shell shows the actionable error.
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function skip(report: boolean) {
+    if (busy || expired) return;
+    setBusy(report ? "report" : "skip");
+    try {
+      if (report) {
+        await act("report_question", { questionId: current.id, reason: reportReason, block: reportBlock });
+        setReportOpen(false);
+        notify(reportBlock ? "已举报并屏蔽该用户" : "举报已提交");
+      }
+      if (Date.now() < deadline) {
+        await act("skip_job", { questionId: current.id });
+        if (!report) notify("已跳过当前问题");
+      }
+    } catch {
+      // The shell displays the server error.
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="worker-task-window">
+      <div className="task-topline">
+        <div className="task-mode">
+          <Icon size={16} />
+          <strong>{MODES[current.mode].shortLabel}回答</strong>
+          <span>+{current.reward} 算力</span>
+        </div>
+        <div role="timer" aria-label="剩余时间" className={cn("task-timer", remaining <= 10 && "urgent")}>
+          <Clock3 size={15} />
+          {expired ? "已超时" : formatCountdown(remaining)}
+        </div>
+        <div className="task-progress" aria-hidden="true">
+          <span style={{ transform: `scaleX(${fraction})` }} />
+        </div>
+      </div>
+      <div className="task-scroll">
+        <div
+          className="task-thread"
+          ref={timeline}
+          role="region"
+          aria-label="对话内容"
+          tabIndex={0}
+          onScroll={({ currentTarget }) => {
+            followLatest.current = currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop < 16;
+          }}
+        >
+          {context.map((turn) => (
+            <div className="task-thread-turn" key={turn.id}>
+              <p className="task-thread-question">{privacySafeText(turn.text, state.mutes)}</p>
+              {turn.answer && (
+                <div className="task-thread-answer">
+                  <span>{turn.answer.worker_name || "碳基小模型"}</span>
+                  {turn.answer.text && <p>{privacySafeText(turn.answer.text, state.mutes)}</p>}
+                  {turn.answer.image_url && <AnswerImage src={turn.answer.image_url} alt="上轮回答图片" blur={turn.answer.blur} />}
+                  {turn.answer.audio_url && <audio controls preload="none" src={turn.answer.audio_url} />}
                 </div>
-                <div className="task-thread-body">
-                  {context.map((question) => (
-                    <div className="task-thread-turn" key={question.id}>
-                      <p className="task-thread-question">
-                        {privacySafeText(question.text, state.mutes)}
-                      </p>
-                      {question.answer && (
-                        <div className="task-thread-answer">
-                          <span className="task-thread-name">
-                            {question.answer.worker_name || "上任碳基模型"}
-                          </span>
-                          {question.answer.text && (
-                            <p>{privacySafeText(question.answer.text, state.mutes)}</p>
-                          )}
-                          {question.answer.image_url && (
-                            <img
-                              src={question.answer.image_url}
-                              alt="上一轮的图片回答"
-                              loading="lazy"
-                            />
-                          )}
-                          {question.answer.audio_url && (
-                            <audio
-                              controls
-                              src={question.answer.audio_url}
-                              preload="metadata"
-                            />
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="task-question">
-              <span className="tiny-label">收到的问题</span>
-              <blockquote>{maskedQuestion}</blockquote>
-              <div className="task-question-meta">
-                <span>
-                  算力档位 {current.thinking_level}/5 · {ago(current.created_at)}收到
-                </span>
-                {hasMaskedWords && <span>已按你的静音词自动打码</span>}
-              </div>
-            </div>
-
-            <AnswerTools
-              busy={submitting}
-              disabled={remaining <= 0}
-              notify={notify}
-              onSubmit={submitAnswer}
-              question={current}
-            />
-
-            <div className="task-safety-actions">
-              <span>
-                <ShieldCheck size={15} />
-                不泄露隐私 · 不骚扰 · 不照搬真实 AI
-              </span>
-              <div className="row">
-                <button
-                  className="ghost-btn small"
-                  disabled={reporting || skipping || submitting}
-                  onClick={() => setReportOpen(true)}
-                  type="button"
-                >
-                  <Flag size={14} />
-                  举报问题
-                </button>
-                <button
-                  className="ghost-btn small"
-                  disabled={reporting || skipping || submitting}
-                  onClick={() => void skipCurrent()}
-                  type="button"
-                >
-                  {skipping ? (
-                    <RefreshCw className="spin" size={14} />
-                  ) : (
-                    <SkipForward size={14} />
-                  )}
-                  跳过
-                </button>
-              </div>
-            </div>
-          </section>
-        ) : !taskOnly ? (
-          <section className="worker-idle card">
-            <div className="worker-idle-art" aria-hidden="true">
-              <div className="idle-orbit">
-                <Headphones size={34} />
-              </div>
-              <span className="idle-pulse one" />
-              <span className="idle-pulse two" />
-              <span className="idle-pulse three" />
-            </div>
-            <div className="worker-idle-copy">
-              <span className="section-kicker">
-                {online ? "模型在线 · 等待派单" : "尚未开始值班"}
-              </span>
-              <h2>
-                {online
-                  ? state.queue.waiting > 0
-                    ? "模型池正在为你匹配问题…"
-                    : "暂时没有新问题，先充会儿电"
-                  : "今天想扮演一次人工智能吗？"}
-              </h2>
-              <p>
-                {online
-                  ? `当前有 ${state.queue.waiting} 个问题排队，${state.online.workers} 位碳基模型在线。页面会自动接收任务。`
-                  : "点击右上方“开始值班”，真人提问会按你的技能派发到这里。回答被采纳后可赚取算力，继续向其他碳基模型提问。"}
-              </p>
-              {online ? (
-                <div className="worker-live-stats">
-                  <div>
-                    <UserCheck size={17} />
-                    <span>
-                      <strong>{state.online.workers}</strong>
-                      位模型待机
-                    </span>
-                  </div>
-                  <div>
-                    <Activity size={17} />
-                    <span>
-                      <strong>{state.queue.waiting}</strong>
-                      个问题排队
-                    </span>
-                  </div>
-                  <div>
-                    <AlarmClock size={17} />
-                    <span>
-                      <strong>{state.queue.est_seconds || 0}s</strong>
-                      预计等待
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  className="pill-btn"
-                  disabled={switching}
-                  onClick={() => void toggleOnline()}
-                  type="button"
-                >
-                  <Power size={18} />
-                  开始值班
-                </button>
               )}
             </div>
-          </section>
-        ) : null}
-
-        {!taskOnly && <>
-        <section className="worker-guide">
-          <div className="worker-guide-head">
-            <span className="section-kicker">碳基模型守则</span>
-            <h3>怎样成为一位合格的“假 AI”？</h3>
-          </div>
-          <div className="worker-guide-grid">
-            <div>
-              <span>01</span>
-              <strong>认真回答，但不暴露隐私</strong>
-              <p>不透露姓名、住址、学校、联系方式和社交账号。</p>
-            </div>
-            <div>
-              <span>02</span>
-              <strong>像 AI，但别照抄 AI</strong>
-              <p>用自己的话回答，不复制模板，也不复用同一段内容。</p>
-            </div>
-            <div>
-              <span>03</span>
-              <strong>拒绝越界与危险请求</strong>
-              <p>遇到色情、暴力、违法或索取信息的问题，直接举报并跳过。</p>
-            </div>
-          </div>
-          <div className="worker-guide-foot">
-            <Ban size={15} />
-            值班规则适用于所有文字、图片、绘画与语音消息任务。
-            <button className="text-btn" onClick={onOpenTokens} type="button">
-              查看我的算力
-            </button>
-          </div>
-        </section>
-        </>}
-      </div>
-
-      {reportOpen && current && (
-        <div
-          aria-modal="true"
-          className="modal-backdrop"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !reporting) {
-              setReportOpen(false);
-            }
-          }}
-          role="dialog"
-        >
-          <div className="modal-card">
-            <div className="row between report-modal-head">
-              <h2>举报这个问题</h2>
-              <button
-                aria-label="关闭举报弹窗"
-                className="icon-btn"
-                disabled={reporting}
-                onClick={() => setReportOpen(false)}
-                type="button"
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <p>请选择最符合的原因。举报后你可以立即跳过该任务。</p>
-            <div className="field">
-              <label htmlFor="worker-report-reason">举报原因</label>
-              <select
-                className="select"
-                id="worker-report-reason"
-                onChange={(event) => setReportReason(event.target.value)}
-                value={reportReason}
-              >
-                {REPORT_REASONS.question.map((reason) => (
-                  <option key={reason} value={reason}>
-                    {reason}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <label className="check-row report-block-row">
-              <input
-                checked={reportBlock}
-                onChange={(event) => setReportBlock(event.target.checked)}
-                type="checkbox"
-              />
-              同时停止响应这位用户
-            </label>
-            <div className="modal-actions">
-              <button
-                className="ghost-btn"
-                disabled={reporting}
-                onClick={() => setReportOpen(false)}
-                type="button"
-              >
-                取消
-              </button>
-              <button
-                className="pill-btn danger"
-                disabled={reporting}
-                onClick={() => void submitReport()}
-                type="button"
-              >
-                {reporting ? (
-                  <RefreshCw className="spin" size={16} />
-                ) : (
-                  <Flag size={16} />
-                )}
-                提交举报
-              </button>
-            </div>
+          ))}
+          {context.length > 0 && <div className="task-thread-divider">当前问题</div>}
+          <blockquote className="task-thread-question">{question}</blockquote>
+          <div className="task-question-meta">
+            {question !== current.text && "已过滤屏蔽词 · "}算力档位 {current.thinking_level} · {formatTime(current.created_at)}
           </div>
         </div>
-      )}
+
+        <div className="task-controls">
+          <button disabled={Boolean(busy) || expired} type="button" onClick={() => setReportOpen(true)}>
+            <Flag size={15} />举报问题
+          </button>
+          <button disabled={Boolean(busy) || expired} type="button" onClick={() => void skip(false)}>
+            {busy === "skip" ? <LoaderCircle className="worker-spin" size={15} /> : <SkipForward size={15} />}跳过
+          </button>
+        </div>
+        {expired ? (
+          <p className="task-expired" role="status">{busy === "answer" ? "正在提交回答…" : "本题已超时，正在更新值班状态…"}</p>
+        ) : (
+          <AnswerTools
+            question={current}
+            busy={busy === "answer"}
+            disabled={!!busy || !taskVisible || reportOpen}
+            notify={notify}
+            onSubmit={submitAnswer}
+          />
+        )}
+      </div>
+      <Modal
+        open={taskVisible && reportOpen && !expired}
+        title="举报问题"
+        className="worker-dialog"
+        dismissible={!busy}
+        onClose={() => setReportOpen(false)}
+      >
+        <p>提交后将跳过当前问题。</p>
+        <label className="worker-report-reason">
+          举报原因
+          <select disabled={!!busy} onChange={(event) => setReportReason(event.target.value)} value={reportReason}>
+            {REPORT_REASONS.question.map((reason) => <option key={reason}>{reason}</option>)}
+          </select>
+        </label>
+        <label className="worker-checkbox">
+          <input type="checkbox" checked={reportBlock} disabled={!!busy} onChange={(event) => setReportBlock(event.target.checked)} />
+          不再接收这位用户的问题
+        </label>
+        <div className="modal-actions">
+          <button className="ghost-btn" disabled={!!busy} onClick={() => setReportOpen(false)} type="button">取消</button>
+          <button className="pill-btn danger" disabled={!!busy} onClick={() => void skip(true)} type="button">
+            {busy ? "提交中…" : "举报并跳过"}
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 }

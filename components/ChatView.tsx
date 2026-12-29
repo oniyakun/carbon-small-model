@@ -7,7 +7,7 @@ import {
   Brain,
   Brush,
   Check,
-  CircleStop,
+  ArrowDown, BookOpen, ChevronDown, ChevronRight, Heart,
   Copy,
   Dices,
   Download,
@@ -20,9 +20,6 @@ import {
   Plus,
   RotateCcw,
   Share2,
-  ShieldAlert,
-  Sparkles,
-  X,
 } from "lucide-react";
 import {
   useCallback,
@@ -30,36 +27,53 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
+  useLayoutEffect,
 } from "react";
-import { AnimatePresence } from "motion/react";
+import { Modal } from "./Ui";
+import { motion, useReducedMotion } from "motion/react";
+import { SPRING, pageTransition } from "@/lib/motion";
+import { AnchoredPanel } from "./AnchoredPanel";
 import {
   MODES,
   MODE_ORDER,
   PROMPTS,
   REPORT_REASONS,
   THINKING_LABELS,
-  WAIT_LINES,
+  PRICES,
+  PRODUCT_NAME,
+  PRODUCT_TAGLINE,
   type Mode,
 } from "@/lib/config";
 import type { AnswerRecord, AppState, QuestionRecord } from "@/lib/types";
-import { cn, modelColors, truncate } from "@/lib/utils";
+import { compressCanvas } from "@/lib/image-input";
+import { cn, truncate } from "@/lib/utils";
 import { ChatMessage } from "./ChatMessage";
-import { PopIn, RiseIn } from "./Motion";
+import { RiseIn } from "./Motion";
 import "./chat.css";
 
 interface ChatViewProps {
   state: AppState;
   act: (action: string, payload?: Record<string, unknown>) => Promise<unknown>;
-  refresh: () => Promise<void>;
   onGoWorker: () => void;
   onOpenTokens: () => void;
   onOpenProjects: (id?: string) => void;
   notify: (message: string, type?: "ok" | "error") => void;
-  startFreshRoom?: boolean;
-  selectedRoom?: string | null;
-  onRoomStarted?: () => void;
+  selectedRoom: string | null;
+  targetQuestion?: string;
+  onRoomStarted: (roomId: string) => void;
 }
+
+const SUGGESTIONS = [
+  { Icon: Heart, label: "聊聊今天", prompt: "今天有点累，可以陪我聊一会儿吗？", mode: "normal" },
+  { Icon: Brush, label: "画一张图", prompt: "画一只正在值班的碳基小模型。", mode: "draw" },
+  { Icon: BookOpen, label: "讲个故事", prompt: "给我讲一个只有三句话的悬疑故事。", mode: "normal" },
+] as const;
+
+const MODE_HINTS = {
+  photo: "想让对方拍一张什么照片？",
+  draw: "描述一下你想让对方画的内容",
+  voice: "想听对方说点什么？",
+};
 
 const MODE_ICONS = {
   normal: MessageCircle,
@@ -99,47 +113,12 @@ function WaitState({
   hasWorkers: boolean;
   onGoWorker: () => void;
 }) {
-  const [lineIndex, setLineIndex] = useState(0);
-  const lines = WAIT_LINES[question.mode] ?? WAIT_LINES.normal;
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setLineIndex((value) => (value + 1) % lines.length);
-    }, 2400);
-    return () => window.clearInterval(timer);
-  }, [lines.length]);
-
+  const assigned = question.status === "assigned";
   return (
-    <div className="chat-wait-card">
-      <div className="chat-wait-head">
-        <div>
-          <strong>{lines[lineIndex]}</strong>
-          <span>
-            {question.status === "assigned"
-              ? "一位碳基小模型已接单，正在组织输出"
-              : hasWorkers
-                ? "模型池正在按先后顺序派单"
-                : "模型池目前安静得有点可疑"}
-          </span>
-        </div>
-        <CarbonSignal assigned={question.status === "assigned"} />
-      </div>
-      <div className="chat-wait-bar">
-        <i />
-      </div>
-      {!hasWorkers && (
-        <div className="chat-no-worker">
-          <div>
-            <Sparkles size={16} />
-            <span>暂无值班员在线。你也可以亲自上场回答问题。</span>
-          </div>
-          <div className="row wrap">
-            <button className="ghost-btn small" onClick={onGoWorker}>
-              换我当模型
-            </button>
-          </div>
-        </div>
-      )}
+    <div className="chat-wait-card" role="status">
+      <CarbonSignal assigned={assigned} />
+      {assigned ? "有人接下了你的问题，正在回答…" : hasWorkers ? "正在匹配值班的碳基小模型…" : "正在等待碳基小模型上线…"}
+      {!assigned && !hasWorkers && <button onClick={onGoWorker}>我去值班</button>}
     </div>
   );
 }
@@ -172,12 +151,13 @@ function wrapCanvasText(
   }
   if (result.length < maxLines && line) result.push(line);
   if (result.length === maxLines) {
+    if (result.join("") === text.replace(/\s+/g, " ")) return result;
     const lastIndex = result.length - 1;
     let last = result[lastIndex];
     while (context.measureText(`${last}…`).width > maxWidth && last.length > 1) {
-      last = last.slice(0, -1);
+      last = Array.from(last).slice(0, -1).join("");
     }
-    if (last.length < text.length) result[lastIndex] = `${last.slice(0, -1)}…`;
+    result[lastIndex] = `${last}…`;
   }
   return result;
 }
@@ -188,67 +168,35 @@ function drawShareCard(question: QuestionRecord, answer: AnswerRecord) {
   canvas.height = 630;
   const context = canvas.getContext("2d");
   if (!context) return "";
-  const colors = modelColors(answer.worker_color);
-
-  const background = context.createLinearGradient(0, 0, 1200, 630);
-  background.addColorStop(0, "#111216");
-  background.addColorStop(1, colors[0]);
-  context.fillStyle = background;
+  context.fillStyle = "#191919";
   context.fillRect(0, 0, 1200, 630);
-
-  context.globalAlpha = 0.16;
-  context.fillStyle = "#ffffff";
-  for (let index = 0; index < 8; index += 1) {
-    context.beginPath();
-    context.arc(1030 + (index % 3) * 38, 80 + index * 65, 110 + index * 8, 0, Math.PI * 2);
-    context.fill();
-  }
-  context.globalAlpha = 1;
-
-  context.fillStyle = "rgba(255,255,255,.76)";
-  context.font = "600 25px system-ui, sans-serif";
-  context.fillText("碳基小模型", 74, 86);
-  context.fillStyle = "rgba(255,255,255,.46)";
-  context.font = "400 21px system-ui, sans-serif";
-  context.fillText("100% 碳基参数 · 0% 硅基算力", 220, 86);
-
-  context.fillStyle = "rgba(255,255,255,.10)";
+  context.fillStyle = "#eee";
+  context.font = "600 31px system-ui, sans-serif";
+  context.fillText(PRODUCT_NAME, 64, 75);
+  context.textAlign = "right";
+  context.font = "400 22px system-ui, sans-serif";
+  context.fillStyle = "#aaa";
+  context.fillText(PRODUCT_TAGLINE, 1136, 75);
+  context.fillStyle = "#333";
+  context.fillRect(64, 110, 1072, 2);
+  context.font = "400 32px system-ui, sans-serif";
+  const prompt = wrapCanvasText(context, question.text, 870, 1)[0];
+  const bubbleWidth = Math.min(945, context.measureText(prompt).width + 66);
   context.beginPath();
-  context.roundRect(74, 126, 1052, 93, 28);
+  context.roundRect(1136 - bubbleWidth, 156, bubbleWidth, 88, 38);
   context.fill();
-  context.fillStyle = "rgba(255,255,255,.78)";
-  context.font = "500 29px system-ui, sans-serif";
-  context.fillText(
-    wrapCanvasText(context, question.text, 940, 1)[0] || question.text,
-    112,
-    184,
-  );
-
-  context.fillStyle = "rgba(255,255,255,.94)";
-  context.beginPath();
-  context.roundRect(74, 246, 1052, 290, 32);
-  context.fill();
-
-  context.fillStyle = "#16171b";
-  context.font = "650 27px system-ui, sans-serif";
-  context.fillText(`回答来自 · ${answer.worker_name || "匿名碳基模型"}`, 116, 312);
-
-  context.fillStyle = "#25262b";
-  context.font = "500 34px system-ui, sans-serif";
-  const lines = wrapCanvasText(
-    context,
-    answer.text || "这是一段来自真实碳基小模型的回答。",
-    920,
-    4,
-  );
-  lines.forEach((line, index) => {
-    context.fillText(line, 116, 376 + index * 48);
-  });
-
-  context.fillStyle = "rgba(255,255,255,.72)";
-  context.font = "450 22px system-ui, sans-serif";
-  context.fillText("最古老，也最新鲜的人工智能。", 74, 586);
-  return canvas.toDataURL("image/png");
+  context.fillStyle = "#eee";
+  context.fillText(prompt, 1103, 210);
+  context.textAlign = "left";
+  context.font = "500 27px system-ui, sans-serif";
+  context.fillStyle = "#aaa";
+  context.fillText(`碳基小模型 · ${answer.worker_name || "匿名用户"}`, 64, 323);
+  context.fillStyle = "#f4f4f4";
+  context.font = "400 36px system-ui, sans-serif";
+  const lines = wrapCanvasText(context,
+    answer.text || (answer.image_url ? "［图片回答］" : "［语音回答］"), 1060, 4);
+  lines.forEach((line, index) => context.fillText(line, 64, 394 + index * 57));
+  return compressCanvas(canvas);
 }
 
 function ShareDialog({
@@ -259,13 +207,20 @@ function ShareDialog({
   notify,
 }: ShareDialogProps) {
   const [preview, setPreview] = useState("");
+  const [previewFailed, setPreviewFailed] = useState(false);
   const [shareUrl, setShareUrl] = useState("");
   const [creating, setCreating] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
-      setPreview(drawShareCard(question, answer));
+      try {
+        const card = drawShareCard(question, answer);
+        if (!card) throw new Error();
+        setPreview(card);
+      } catch {
+        setPreviewFailed(true);
+      }
     });
     return () => window.cancelAnimationFrame(frame);
   }, [answer, question]);
@@ -307,27 +262,16 @@ function ShareDialog({
     if (!preview) return;
     const anchor = document.createElement("a");
     anchor.href = preview;
-    anchor.download = `碳基小模型-${question.id.slice(0, 8)}.png`;
+    anchor.download = `${PRODUCT_NAME}-${question.id.slice(0, 8)}.${preview.startsWith("data:image/webp") ? "webp" : "png"}`;
     anchor.click();
   };
 
   return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) onClose();
-    }}>
-      <div className="modal-card wide share-dialog" role="dialog" aria-modal="true" aria-label="分享碳基回答">
-        <div className="share-head">
-          <div>
-            <span className="share-kicker">碳基模型输出认证书</span>
-            <h2>把这份回答分享出去</h2>
-          </div>
-          <button className="icon-btn" onClick={onClose} aria-label="关闭">
-            <X size={19} />
-          </button>
-        </div>
-        <div className="share-preview">
+    <Modal open wide title="分享回答" onClose={onClose} className="share-dialog" dismissible={!creating}>
+        <p>生成链接后，任何人都可以查看这条问答。{(answer.image_url || answer.audio_url) && "原始图片和语音不会公开。"}</p>
+        {previewFailed ? <p role="alert">预览生成失败，请关闭后重试。</p> : <div className="share-preview">
           {preview ? <img src={preview} alt="分享卡片预览" /> : <div className="skeleton" />}
-        </div>
+        </div>}
         {!shareUrl ? (
           <div className="row wrap share-create-row">
             <button
@@ -363,7 +307,7 @@ function ShareDialog({
               <a
                 className="ghost-btn small"
                 href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(
-                  `我问了碳基小模型：“${truncate(question.text, 70)}”`,
+                  `我在${PRODUCT_NAME}问了一个真人：“${truncate(question.text, 70)}”`,
                 )}&url=${encodeURIComponent(shareUrl)}`}
                 target="_blank"
                 rel="noreferrer"
@@ -375,10 +319,10 @@ function ShareDialog({
                 onClick={() => {
                   if (navigator.share) {
                     void navigator.share({
-                      title: "碳基小模型的回答",
+                      title: `${PRODUCT_NAME} · 来自碳基小模型的回答`,
                       text: truncate(question.text, 70),
                       url: shareUrl,
-                    });
+                    }).catch((error) => { if (error.name !== "AbortError") void copyLink(); });
                   } else {
                     void copyLink();
                   }
@@ -389,8 +333,7 @@ function ShareDialog({
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -400,7 +343,6 @@ interface ReportDialogProps {
   blockOnly: boolean;
   onClose: () => void;
   act: ChatViewProps["act"];
-  refresh: ChatViewProps["refresh"];
   notify: ChatViewProps["notify"];
 }
 
@@ -410,7 +352,6 @@ function ReportDialog({
   blockOnly,
   onClose,
   act,
-  refresh,
   notify,
 }: ReportDialogProps) {
   const [reason, setReason] = useState(blockOnly ? "不再与该模型对话" : REPORT_REASONS.answer[0]);
@@ -424,9 +365,9 @@ function ReportDialog({
         answerId: answer.id,
         reason,
         block,
+        blockOnly,
       });
-      await refresh();
-      notify(block ? "已提交并禁用该模型" : "举报已提交，运营会尽快核对", "ok");
+      notify(blockOnly ? "已屏蔽这位模型" : block ? "已提交举报并屏蔽这位模型" : "举报已提交", "ok");
       onClose();
     } catch {
       swallowHandledError();
@@ -436,17 +377,14 @@ function ReportDialog({
   };
 
   return (
-    <div className="modal-backdrop" role="presentation">
-      <div className="modal-card" role="dialog" aria-modal="true" aria-label="举报回答">
-        <h2>{blockOnly ? "禁用这位碳基模型？" : "举报这条回答"}</h2>
-        <p>
-          问题：“{truncate(question.text, 48)}”。请选择最符合实际情况的原因。
-        </p>
+    <Modal open title={blockOnly ? "屏蔽这位模型？" : "举报回答"} onClose={onClose} dismissible={!submitting}>
+        <p>{blockOnly ? "屏蔽后，这位模型将不再回答你的问题。可以在设置里解除屏蔽。" : "问题：" + truncate(question.text, 48)}</p>
         {!blockOnly && (
           <div className="field">
             <label htmlFor="report-reason">举报原因</label>
             <select
               id="report-reason"
+              disabled={submitting}
               className="select"
               value={reason}
               onChange={(event) => setReason(event.target.value)}
@@ -457,228 +395,157 @@ function ReportDialog({
             </select>
           </div>
         )}
-        <label className="check-row">
+        {!blockOnly && <label className="check-row">
           <input
             type="checkbox"
             checked={block}
-            disabled={blockOnly}
+            disabled={submitting}
             onChange={(event) => setBlock(event.target.checked)}
           />
-          <span>同时停止该模型继续回答我的问题</span>
-        </label>
+          <span>同时屏蔽这位模型</span>
+        </label>}
         <div className="modal-actions">
-          <button className="ghost-btn" onClick={onClose}>取消</button>
+          <button className="ghost-btn" disabled={submitting} onClick={onClose}>取消</button>
           <button
-            className={cn("pill-btn", !blockOnly && "danger")}
+            className="pill-btn danger"
             disabled={submitting}
             onClick={() => void submit()}
           >
             {submitting && <Loader2 size={15} className="spin" />}
-            {blockOnly ? "确认禁用" : "提交举报"}
+            {blockOnly ? "确认屏蔽" : "提交举报"}
           </button>
         </div>
-      </div>
-    </div>
-  );
-}
-
-function RevealDialog({
-  deviceCredits,
-  onGoWorker,
-  onOpenTokens,
-  onClose,
-}: {
-  deviceCredits: number;
-  onGoWorker: () => void;
-  onOpenTokens: () => void;
-  onClose: () => void;
-}) {
-  return (
-    <div className="modal-backdrop" role="presentation">
-      <div className="modal-card reveal-card" role="dialog" aria-modal="true" aria-label="碳基小模型揭示">
-        <div className="reveal-kicker">碳基小模型</div>
-        <h2>你的算力余额见底了。</h2>
-        <p className="reveal-lead">
-          这里的回答由真人提供。你可以加入值班，通过回答问题赚取算力。
-        </p>
-        <div className="reveal-balance">
-          <span>当前余额</span>
-          <strong>{deviceCredits} 算力</strong>
-        </div>
-        <div className="reveal-actions">
-          <button className="pill-btn" onClick={onGoWorker}>
-            <Sparkles size={17} /> 换我当模型
-          </button>
-          <button className="ghost-btn" onClick={onOpenTokens}>查看算力中心</button>
-          <button className="text-btn reveal-later" onClick={onClose}>先等等</button>
-        </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
 
 export function ChatView({
   state,
   act,
-  refresh,
   onGoWorker,
   onOpenTokens,
   onOpenProjects,
   notify,
-  startFreshRoom = false,
-  selectedRoom = null,
+  targetQuestion,
+  selectedRoom,
   onRoomStarted,
 }: ChatViewProps) {
+  const reduce = useReducedMotion();
   const [mode, setMode] = useState<Mode>("normal");
   const [level, setLevel] = useState(3);
   const [text, setText] = useState("");
-  const [modeOpen, setModeOpen] = useState(false);
-  const [thinkingOpen, setThinkingOpen] = useState(false);
-  const [forceNewRoom, setForceNewRoom] = useState(startFreshRoom);
+  const [panel, setPanel] = useState<"mode" | "level" | null>(null);
   const [sending, setSending] = useState(false);
-  const [reportTarget, setReportTarget] = useState<{
-    question: QuestionRecord;
-    answer: AnswerRecord;
-    blockOnly: boolean;
-  } | null>(null);
-  const [shareTarget, setShareTarget] = useState<{
-    question: QuestionRecord;
-    answer: AnswerRecord;
-  } | null>(null);
+  const [pendingAction, setPendingAction] = useState<string | null>(null);
+  type Target = { question: QuestionRecord; answer: AnswerRecord };
+  const [reportTarget, setReportTarget] = useState<(Target & { blockOnly: boolean }) | null>(null);
+  const [shareTarget, setShareTarget] = useState<Target | null>(null);
+  const [projectTarget, setProjectTarget] = useState<Target | null>(null);
   const [revealOpen, setRevealOpen] = useState(false);
-  const [adultPrompt, setAdultPrompt] = useState(false);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const [adultPrompt, setAdultPrompt] = useState<string | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const targetRef = useRef<HTMLDivElement>(null);
+  const followEnd = useRef(true);
+  const [showLatest, setShowLatest] = useState(false);
 
-  const questions = useMemo(() => {
-    const roomId = selectedRoom ?? state.room_id;
-    const roomQuestions = roomId
-      ? state.questions.filter((question) => question.room_id === roomId)
-      : [];
-    return [...roomQuestions].sort(
-      (left, right) => Date.parse(left.created_at) - Date.parse(right.created_at),
-    );
-  }, [selectedRoom, state.questions, state.room_id]);
-
-  const visibleQuestions = useMemo(
-    () => (forceNewRoom ? [] : questions),
-    [forceNewRoom, questions],
-  );
-
-  const [settledAnswerIds] = useState(
-    () =>
-      new Set(
-        questions.filter((question) => question.answer).map((question) => question.id),
-      ),
-  );
-
-  const latestPending = useMemo(
-    () =>
-      [...visibleQuestions]
-        .reverse()
-        .find(
-          (question) =>
-            question.status === "queued" || question.status === "assigned",
-        ) ?? null,
-    [visibleQuestions],
-  );
-
+  const visibleQuestions = useMemo(() => state.questions
+    .filter((question) => question.room_id === selectedRoom)
+    .sort((left, right) => Date.parse(left.created_at) - Date.parse(right.created_at)),
+    [selectedRoom, state.questions]);
+  const [settledAnswerIds] = useState(() =>
+    new Set(visibleQuestions.filter((q) => q.answer).map((q) => q.id)));
   const modeConfig = MODES[mode];
   const ModeIcon = MODE_ICONS[mode];
   const hasWorkers = state.online.workers > 0;
-  const currentSeconds = modeConfig.seconds[Math.max(0, Math.min(4, level - 1))];
+  const hasTurns = visibleQuestions.length > 0;
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [forceNewRoom, latestPending?.status, visibleQuestions.length]);
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    const list = listRef.current;
+    if (!scroll || !list) return;
+    if (targetRef.current) {
+      followEnd.current = false;
+      targetRef.current.scrollIntoView({ block: "center" });
+    } else {
+      scroll.scrollTop = scroll.scrollHeight;
+    }
+    const observer = new ResizeObserver(() => {
+      if (followEnd.current) scroll.scrollTop = scroll.scrollHeight;
+      setShowLatest(scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight > 110);
+    });
+    observer.observe(list);
+    observer.observe(scroll);
+    return () => observer.disconnect();
+  }, [hasTurns, targetQuestion]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const textarea = textareaRef.current;
     if (!textarea) return;
-    textarea.style.height = "auto";
-    textarea.style.height = `${Math.min(160, textarea.scrollHeight)}px`;
+    function resize() {
+      if (!textarea) return;
+      textarea.style.height = "auto";
+      textarea.style.height = textarea.scrollHeight + "px";
+    }
+    resize();
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width !== previous) {
+        previous = entry.contentRect.width;
+        resize();
+      }
+    });
+    let previous = 0;
+    observer.observe(textarea);
+    return () => observer.disconnect();
   }, [text]);
 
-  const contextIds = useMemo(
-    () =>
-      visibleQuestions
-        .filter((question) => question.status === "answered")
-        .slice(-3)
-        .map((question) => question.id),
-    [visibleQuestions],
-  );
-
-  const submitQuestion = useCallback(
-    async (options?: {
-      overrideText?: string;
-      adultConfirmed?: boolean;
-    }) => {
-      const cleanText = (options?.overrideText ?? text).trim();
-      if (!cleanText) {
-        notify("先说点什么吧", "error");
-        return;
-      }
-      if (cleanText.length > 200) {
-        notify("问题最多 200 个字符", "error");
-        return;
-      }
-      if (modeConfig.adult && !state.device.adult && !options?.adultConfirmed) {
-        setAdultPrompt(true);
-        return;
-      }
-      if (state.device.credits < modeConfig.cost) {
-        setRevealOpen(true);
-        return;
-      }
-      setSending(true);
-      try {
-        await act("ask", {
-          text: cleanText,
-          mode,
-          level,
-          newRoom: forceNewRoom,
-          roomId: forceNewRoom ? null : selectedRoom ?? state.room_id,
-          context: contextIds,
-        });
-        setText("");
-        setForceNewRoom(false);
-        onRoomStarted?.();
-        await refresh();
-      } catch {
-        swallowHandledError();
-      } finally {
-        setSending(false);
-      }
-    },
-    [
-      act,
-      contextIds,
-      forceNewRoom,
-      level,
-      mode,
-      modeConfig,
-      notify,
-      onRoomStarted,
-      refresh,
-      state.device.adult,
-      state.device.credits,
-      state.room_id,
-      selectedRoom,
-      text,
-    ],
-  );
+  async function submitQuestion(confirmed?: string) {
+    const cleanText = confirmed ?? text.trim();
+    if (sending || !cleanText) return;
+    if (state.device.credits < modeConfig.cost) {
+      setRevealOpen(true);
+      return;
+    }
+    if (modeConfig.adult && !state.device.adult && !confirmed) {
+      setAdultPrompt(cleanText);
+      return;
+    }
+    setSending(true);
+    try {
+      const result = await act("ask", {
+        text: cleanText, mode, level,
+        newRoom: !selectedRoom,
+        roomId: selectedRoom,
+        context: visibleQuestions.filter((q) => q.answer).slice(-3).map((q) => q.id),
+      }) as { roomId: string };
+      setText("");
+      followEnd.current = true;
+      if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      onRoomStarted(result.roomId);
+      textareaRef.current?.focus({ preventScroll: true });
+    } catch {
+      // Keep the question in the composer when sending fails.
+    } finally {
+      setSending(false);
+    }
+  }
 
   const runAction = async (
     action: string,
     payload: Record<string, unknown>,
     success?: string,
   ) => {
+    if (pendingAction) return;
+    setPendingAction(action);
     try {
-      await act(action, payload);
-      await refresh();
-      if (success) notify(success, "ok");
+      const data = await act(action, payload);
+      if (success) notify(success);
+      return data;
     } catch {
-      swallowHandledError();
+      return;
+    } finally {
+      setPendingAction(null);
     }
   };
 
@@ -687,401 +554,264 @@ export function ChatView({
   };
 
   const handleSuper = (answer: AnswerRecord) => {
-    if (state.device.credits < 1) {
-      setRevealOpen(true);
-      return;
-    }
-    void runAction("super", { answerId: answer.id }, "已送出超级赞，模型算力 +1");
+    if (state.device.credits < PRICES.superLike) return setRevealOpen(true);
+    void runAction("super", { answerId: answer.id }, "已送出超级赞");
   };
 
   const handleProject = async (question: QuestionRecord, answer: AnswerRecord) => {
-    if (state.device.credits < 10) {
-      setRevealOpen(true);
-      return;
-    }
-    try {
-      const result = (await act("create_project", {
-        questionId: question.id,
-        answerId: answer.id,
-        title: truncate(question.text, 24),
-      })) as { project_id?: string } | undefined;
-      await refresh();
-      notify("长期项目已建立，可以继续聊了", "ok");
-      if (result?.project_id) onOpenProjects(result.project_id);
-      else onOpenProjects();
-    } catch {
-      swallowHandledError();
+    const data = await runAction("create_project", {
+      questionId: question.id,
+      answerId: answer.id,
+      title: truncate(question.text, 24),
+    }) as { project_id: string } | undefined;
+    if (data) {
+      setProjectTarget(null);
+      onOpenProjects(data.project_id);
     }
   };
 
   const handleCopy = async (content: string) => {
     try {
       await navigator.clipboard.writeText(content);
-      notify("回答已复制", "ok");
+      notify("回答已复制");
     } catch {
       notify("复制失败，请手动选择文本", "error");
     }
   };
 
   const randomPrompt = () => {
-    const pool = PROMPTS[mode];
-    const next = pool[Math.floor(Math.random() * pool.length)];
-    setText(next);
+    const pool = PROMPTS[mode].filter((prompt) => prompt !== text);
+    setText(pool[Math.floor(Math.random() * pool.length)]);
     textareaRef.current?.focus();
   };
 
-  const startNewRoom = () => {
-    setForceNewRoom(true);
-    setText("");
-    textareaRef.current?.focus();
-    notify("已准备新对话，发送第一条问题后生效", "ok");
-  };
+  const modeButton = useRef<HTMLButtonElement>(null);
+  const levelButton = useRef<HTMLButtonElement>(null);
+  const closePanel = useCallback(() => setPanel(null), []);
+  const [confirming, setConfirming] = useState(false);
 
   const confirmAdult = async () => {
+    if (confirming) return;
+    setConfirming(true);
     try {
-      await act("set_adult", {});
-      await refresh();
-      setAdultPrompt(false);
-      notify("已确认年龄，可以继续发送", "ok");
-      if (text.trim()) void submitQuestion({ adultConfirmed: true });
+      await act("set_adult");
+      setAdultPrompt(null);
+      if (adultPrompt) await submitQuestion(adultPrompt);
     } catch {
       swallowHandledError();
+    } finally {
+      setConfirming(false);
     }
   };
 
   return (
-    <div className={cn("chat-view", visibleQuestions.length === 0 && "chat-view-empty")}>
-      <div className="chat-aura" aria-hidden="true" />
-      <div className="view-scroll" onClick={() => {
-        setModeOpen(false);
-        setThinkingOpen(false);
-      }}>
-        <div className="view-inner chat-inner">
-          {visibleQuestions.length === 0 ? (
-            <section className="empty-hero chat-empty">
-              <div className="empty-hero-inner">
-                <h1>今天想问点什么？</h1>
-              </div>
-            </section>
-          ) : (
-            <div className="message-list">
-              {visibleQuestions.map((question) => {
-                const isLatest = question.id === visibleQuestions.at(-1)?.id;
-                return (
-                  <div className="chat-turn-group" key={question.id}>
-                    <ChatMessage
-                      question={question}
-                      reveal={!settledAnswerIds.has(question.id)}
-                      onRate={handleRate}
-                      onSuper={handleSuper}
-                      onReport={(targetQuestion, answer, blockOnly) =>
-                        setReportTarget({
-                          question: targetQuestion,
-                          answer,
-                          blockOnly: Boolean(blockOnly),
-                        })
-                      }
-                      onProject={(targetQuestion, answer) =>
-                        void handleProject(targetQuestion, answer)
-                      }
-                      onShare={(targetQuestion, answer) =>
-                        setShareTarget({ question: targetQuestion, answer })
-                      }
-                      onCopy={(content) => void handleCopy(content)}
-                    />
-                    {!question.answer &&
-                      question.status !== "expired" &&
-                      isLatest && (
-                        <div className="chat-pending-wrap">
-                          <RiseIn distance={10}>
-                            <WaitState
-                              question={question}
-                              hasWorkers={hasWorkers}
-                              onGoWorker={onGoWorker}
-                            />
-                          </RiseIn>
-                        </div>
-                      )}
-                    {!question.answer &&
-                      question.status === "expired" &&
-                      isLatest && (
-                        <div className="chat-retry-row">
-                          <button
-                            className="ghost-btn small"
-                            onClick={() => void submitQuestion({ overrideText: question.text })}
-                          >
-                            <RotateCcw size={14} /> 再问一次
-                          </button>
-                          <button className="ghost-btn small" onClick={onGoWorker}>
-                            换我当模型
-                          </button>
-                        </div>
-                      )}
-                  </div>
-                );
-              })}
-              <div ref={messagesEndRef} />
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="composer-wrap" onClick={(event) => event.stopPropagation()}>
-        <div className="composer">
-          {!hasWorkers && !latestPending && visibleQuestions.length > 0 && (
-            <div className="chat-model-pool-notice">
-              <span>
-                <CircleStop size={15} />
-                真人模型池暂时空闲
-              </span>
-              <button onClick={onGoWorker}>去值班赚算力 →</button>
-            </div>
-          )}
-          <div className="composer-box">
-            <AnimatePresence>
-            {modeOpen && (
-              <PopIn className="popover left mode-popover">
-                <div className="mode-popover-title">
-                  <span>选择碳基输出方式</span>
-                  <small>算力越高，模型越有耐心</small>
-                </div>
-                {MODE_ORDER.map((item) => {
-                  const config = MODES[item];
-                  const Icon = MODE_ICONS[item];
-                  const unavailable = state.device.credits < config.cost;
-                  return (
-                    <button
-                      key={item}
-                      className={cn("mode-option", mode === item && "active")}
-                      onClick={() => {
-                        setMode(item);
-                        setModeOpen(false);
-                      }}
-                    >
-                      <span
-                        className="mode-option-icon"
-                        style={{ "--mode-color": config.color } as CSSProperties}
-                      >
-                        <Icon size={18} />
-                      </span>
-                      <span>
-                        <strong>
-                          {config.label}
-                          {config.adult && <em className="adult-tag">18+</em>}
-                        </strong>
-                        <span>{config.description}</span>
-                      </span>
-                      <span className={cn("mode-option-cost", unavailable && "short")}>
-                        {config.cost} 算力
-                      </span>
-                    </button>
-                  );
-                })}
-                <button className="mode-token-link" onClick={onOpenTokens}>
-                  我的算力：{state.device.credits} · 前往算力中心
-                </button>
-              </PopIn>
-            )}
-            </AnimatePresence>
-
-            <AnimatePresence>
-            {thinkingOpen && (
-              <PopIn className="popover left thinking-popover">
-                <div className="thinking-pop-head">
-                  <span>
-                    <Brain size={17} />
-                    碳基算力档位
-                  </span>
-                  <strong>{THINKING_LABELS[level - 1]}</strong>
-                </div>
-                <input
-                  className="range"
-                  type="range"
-                  min={1}
-                  max={5}
-                  step={1}
-                  value={level}
-                  onChange={(event) => setLevel(Number(event.target.value))}
-                  aria-label="碳基算力档位"
+    <main className={cn("chat-view", !hasTurns && "chat-view-empty")}>
+      {hasTurns && (
+        <div className="view-scroll chat-scroll" ref={scrollRef}
+          onScroll={(event) => {
+            const el = event.currentTarget;
+            const far = el.scrollHeight - el.scrollTop - el.clientHeight > 110;
+            followEnd.current = !far;
+            setShowLatest(far);
+          }}>
+          <div className="message-list chat-inner" ref={listRef} role="log" aria-label="对话记录">
+            {visibleQuestions.map((question) => (
+              <div className="chat-turn-group" key={question.id}
+                ref={question.id === targetQuestion ? targetRef : undefined}>
+                <ChatMessage
+                  question={question}
+                  reveal={!settledAnswerIds.has(question.id)}
+                  busy={pendingAction !== null}
+                  onRate={handleRate}
+                  onSuper={handleSuper}
+                  onReport={(question, answer, blockOnly) =>
+                    setReportTarget({ question, answer, blockOnly: Boolean(blockOnly) })}
+                  onProject={(question, answer) => setProjectTarget({ question, answer })}
+                  onShare={(question, answer) => setShareTarget({ question, answer })}
+                  onCopy={(content) => void handleCopy(content)}
                 />
-                <div className="range-labels">
-                  {THINKING_LABELS.map((label) => (
-                    <span key={label} className={label === THINKING_LABELS[level - 1] ? "active" : ""}>
-                      {label}
-                    </span>
-                  ))}
-                </div>
-                <p>
-                  最多等待 {currentSeconds} 秒。
-                  {level >= 4
-                    ? " 模型会多花几秒假装深度推理，但不额外收费。"
-                    : " 这只是时间预算，不是真实 GPU 温度。"}
-                </p>
-              </PopIn>
-            )}
-            </AnimatePresence>
-
-            <textarea
-              ref={textareaRef}
-              value={text}
-              maxLength={200}
-              rows={1}
-              placeholder={`向碳基小模型提问${mode !== "normal" ? `（${modeConfig.shortLabel}模式）` : ""}…`}
-              onChange={(event) => setText(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  void submitQuestion();
-                }
-              }}
-              aria-label="输入问题"
-            />
-
-            <div className="composer-tools">
-              <button
-                className={cn("mode-picker-btn", modeOpen && "active")}
-                onClick={() => {
-                  setModeOpen((value) => !value);
-                  setThinkingOpen(false);
-                }}
-                style={{ "--mode-color": modeConfig.color } as CSSProperties}
-                aria-label="选择输出模式"
-                aria-expanded={modeOpen}
-              >
-                {mode === "normal" ? <Plus size={21} /> : <ModeIcon size={17} />}
-                {mode !== "normal" && <span>{modeConfig.shortLabel}</span>}
-              </button>
-              <div className="composer-spacer" />
-              <button
-                className="tool-btn"
-                onClick={randomPrompt}
-                aria-label="随机来一题"
-                title="随机来一题"
-              >
-                <Dices size={19} />
-              </button>
-              <button
-                className={cn("thinking-trigger", thinkingOpen && "active")}
-                onClick={() => {
-                  setThinkingOpen((value) => !value);
-                  setModeOpen(false);
-                }}
-                aria-label="调整算力档位"
-                aria-expanded={thinkingOpen}
-              >
-                <Brain size={17} />
-                <span>{THINKING_LABELS[level - 1]}</span>
-              </button>
-              <button
-                className={cn("send-btn", text.trim() && "ready")}
-                disabled={sending || !text.trim()}
-                onClick={() => void submitQuestion()}
-                aria-label="发送问题"
-              >
-                {sending ? (
-                  <Loader2 size={18} className="spin" />
-                ) : (
-                  <ArrowUp size={20} />
-                )}
-              </button>
-            </div>
-            <div className="composer-foot">
-              <span>{text.length > 0 ? `${text.length}/200 字` : ""}</span>
-              <button
-                className="composer-new-chat"
-                onClick={startNewRoom}
-                disabled={visibleQuestions.length === 0}
-              >
-                <Plus size={13} /> 新对话
-              </button>
-            </div>
-          </div>
-          {visibleQuestions.length === 0 && (
-            <div className="chat-suggestion-row">
-              {["安慰一下今天有点累的人", "画一只值班的碳基小模型", "讲一个悬疑故事"].map(
-                (suggestion, index) => (
-                  <RiseIn
-                    key={suggestion}
-                    distance={10}
-                    delay={0.08 + index * 0.07}
-                  >
-                    <button
-                      className="chat-suggestion"
-                      onClick={() => {
-                        setMode(index === 1 ? "draw" : "normal");
-                        setText(suggestion);
-                        textareaRef.current?.focus();
-                      }}
-                    >
-                      {index === 1 ? <Brush size={15} /> : <Sparkles size={15} />}
-                      {suggestion}
-                    </button>
+                {!question.answer && question.status !== "expired" && (
+                  <RiseIn distance={10}>
+                    <WaitState question={question} hasWorkers={hasWorkers} onGoWorker={onGoWorker} />
                   </RiseIn>
-                ),
-              )}
-            </div>
-          )}
-          <p className="composer-disclaimer">
-            碳基小模型由真实用户扮演，请勿透露敏感个人信息。
-          </p>
-        </div>
-      </div>
-
-      {reportTarget && (
-        <ReportDialog
-          question={reportTarget.question}
-          answer={reportTarget.answer}
-          blockOnly={reportTarget.blockOnly}
-          onClose={() => setReportTarget(null)}
-          act={act}
-          refresh={refresh}
-          notify={notify}
-        />
-      )}
-      {shareTarget && (
-        <ShareDialog
-          question={shareTarget.question}
-          answer={shareTarget.answer}
-          onClose={() => setShareTarget(null)}
-          act={act}
-          notify={notify}
-        />
-      )}
-      {revealOpen && (
-        <RevealDialog
-          deviceCredits={state.device.credits}
-          onGoWorker={() => {
-            setRevealOpen(false);
-            onGoWorker();
-          }}
-          onOpenTokens={() => {
-            setRevealOpen(false);
-            onOpenTokens();
-          }}
-          onClose={() => setRevealOpen(false)}
-        />
-      )}
-      {adultPrompt && (
-        <div className="modal-backdrop" role="presentation">
-          <div className="modal-card adult-card" role="dialog" aria-modal="true" aria-label="成人内容确认">
-            <div className="adult-icon">
-              <ShieldAlert size={24} />
-            </div>
-            <h2>需要确认已满 18 周岁</h2>
-            <p>
-              图片与语音消息属于成人功能。继续前请确认你已成年，
-              并同意不发送色情、暴力或违法内容。
-            </p>
-            <div className="modal-actions">
-              <button className="ghost-btn" onClick={() => setAdultPrompt(false)}>返回</button>
-              <button className="pill-btn" onClick={() => void confirmAdult()}>
-                我确认已满 18 周岁
-              </button>
-            </div>
+                )}
+                {question.status === "expired" && question.id === visibleQuestions.at(-1)?.id && (
+                  <div className="chat-retry-row">
+                    <button className="ghost-btn small" disabled={sending} onClick={() => {
+                      setMode(question.mode);
+                      setLevel(question.thinking_level);
+                      setText(question.text);
+                      textareaRef.current?.focus();
+                    }}><RotateCcw size={14} /> 重新编辑</button>
+                    <button className="ghost-btn small" onClick={onGoWorker}>去值班</button>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         </div>
       )}
-    </div>
+
+      <div className="composer-wrap">
+        {!hasTurns && (
+          <motion.div className="chat-welcome" initial={reduce ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }} transition={pageTransition}>
+            <h1>今天想问人类什么？</h1>
+          </motion.div>
+        )}
+        {showLatest && hasTurns && (
+          <button className="icon-btn jump-latest" aria-label="滚动到最新消息"
+            onClick={() => {
+              followEnd.current = true;
+              if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+            }}><ArrowDown size={18} /></button>
+        )}
+        <motion.div className="composer-box" layout={reduce ? false : "position"}
+          layoutDependency={hasTurns} transition={{ layout: SPRING.snappy }}>
+          <textarea
+            ref={textareaRef}
+            value={text}
+            maxLength={200}
+            rows={1}
+            readOnly={sending}
+            placeholder={mode === "normal" ? (hasTurns ? "继续提问" : "问问另一位碳基小模型") : MODE_HINTS[mode]}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && !window.matchMedia("(pointer: coarse)").matches) {
+                event.preventDefault();
+                if (text.trim() && !event.repeat) void submitQuestion();
+              }
+            }}
+            aria-label="输入问题"
+          />
+          <div className="composer-tools">
+            <button className={cn("mode-picker-btn", mode !== "normal" && "labeled")} ref={modeButton} disabled={sending}
+              onClick={() => setPanel(panel === "mode" ? null : "mode")}
+              aria-label="选择输出模式" aria-expanded={panel === "mode"} title="选择回答方式">
+              {mode === "normal" ? (
+                <motion.span animate={{ rotate: panel === "mode" ? 45 : 0 }} transition={SPRING.snappy}>
+                  <Plus size={20} />
+                </motion.span>
+              ) : <><ModeIcon size={17} />{modeConfig.shortLabel}</>}
+            </button>
+            <button className="thinking-trigger" ref={levelButton} disabled={sending}
+              onClick={() => setPanel(panel === "level" ? null : "level")}
+              aria-label="调整算力档位" aria-expanded={panel === "level"} title="调整回答时间">
+              <Brain size={17} />
+              <motion.span key={level} initial={reduce ? false : { opacity: 0, y: 3 }}
+                animate={{ opacity: 1, y: 0 }}>{THINKING_LABELS[level - 1]}</motion.span>
+              <ChevronDown size={13} />
+            </button>
+            <span className="composer-spacer" />
+            {text.length >= 160 && <span className="composer-count">{text.length}/200</span>}
+            <button className="icon-btn" onClick={randomPrompt} disabled={sending}
+              aria-label="随机来一题" title="随机来一题"><Dices size={19} /></button>
+            <motion.button className="send-btn" disabled={sending || !text.trim()} onClick={() => void submitQuestion()}
+              whileTap={reduce ? undefined : { scale: .91 }} transition={SPRING.snappy}
+              aria-label="发送问题" title={`发送问题，消耗 ${modeConfig.cost} 算力`}>
+              {sending ? <Loader2 size={18} className="spin" /> : (
+                <motion.span key={text.trim() ? "ready" : "empty"}
+                  initial={reduce || !text.trim() ? false : { y: 5, opacity: 0 }}
+                  animate={{ y: 0, opacity: 1 }} transition={SPRING.snappy}>
+                  <ArrowUp size={21} />
+                </motion.span>
+              )}
+            </motion.button>
+          </div>
+        </motion.div>
+        {!hasTurns && (
+          <div className="chat-suggestion-row">
+            {SUGGESTIONS.map(({ Icon, label, prompt, mode: suggestedMode }, index) => (
+              <RiseIn key={label} distance={10} delay={0.06 * index}>
+                <button className="chat-suggestion" disabled={sending} onClick={() => {
+                  setMode(suggestedMode);
+                  setText(prompt);
+                  textareaRef.current?.focus();
+                }}>
+                  <Icon size={16} />{label}
+                </button>
+              </RiseIn>
+            ))}
+          </div>
+        )}
+      </div>
+      <p className="composer-disclaimer">
+        {hasTurns ? "每轮可能由不同的人回答，请保护个人隐私。" : PRODUCT_TAGLINE}
+      </p>
+
+      {panel === "mode" && (
+        <AnchoredPanel anchor={modeButton} label="回答方式" close={closePanel}>
+          <div className="chat-panel-head">回答方式</div>
+          {MODE_ORDER.map((item) => {
+            const config = MODES[item];
+            const Icon = MODE_ICONS[item];
+            return (
+              <button key={item} className="mode-option" aria-pressed={mode === item}
+                onClick={() => {
+                  setMode(item);
+                  closePanel();
+                  textareaRef.current?.focus();
+                }}>
+                <Icon size={17} />
+                <span>{config.label}{config.adult && <small>18+</small>}</span>
+                <span className="mode-price">{config.cost} 算力</span>
+                {mode === item && <Check size={16} />}
+              </button>
+            );
+          })}
+          <button className="mode-token-link" onClick={() => { closePanel(); onOpenTokens(); }}>
+            剩余 {state.device.credits} 算力 <ChevronRight size={14} />
+          </button>
+        </AnchoredPanel>
+      )}
+      {panel === "level" && (
+        <AnchoredPanel anchor={levelButton} label="算力档位" close={closePanel}>
+          <div className="chat-panel-head">算力档位 · 不额外扣费</div>
+          {THINKING_LABELS.map((label, index) => (
+            <button className="mode-option budget-option" key={label} aria-pressed={level === index + 1}
+              onClick={() => {
+                setLevel(index + 1);
+                closePanel();
+                textareaRef.current?.focus();
+              }}>
+              <span>{label}</span>
+              <span className="mode-price">回答时间 {modeConfig.seconds[index]} 秒</span>
+              {level === index + 1 && <Check size={16} />}
+            </button>
+          ))}
+        </AnchoredPanel>
+      )}
+
+      {reportTarget && <ReportDialog {...reportTarget} onClose={() => setReportTarget(null)} act={act} notify={notify} />}
+      {shareTarget && <ShareDialog {...shareTarget} onClose={() => setShareTarget(null)} act={act} notify={notify} />}
+
+      <Modal open={!!projectTarget} title="建立长期项目？" onClose={() => setProjectTarget(null)} dismissible={!pendingAction}>
+        <p>与这位碳基小模型继续对话。新建项目需要 {PRICES.createProject} 算力。</p>
+        <div className="modal-actions">
+          <button className="ghost-btn" disabled={!!pendingAction} onClick={() => setProjectTarget(null)}>取消</button>
+          <button className="pill-btn" disabled={!!pendingAction} onClick={() => {
+            if (projectTarget) void handleProject(projectTarget.question, projectTarget.answer);
+          }}>{pendingAction ? "正在建立…" : "继续"}</button>
+        </div>
+      </Modal>
+
+      <Modal open={revealOpen} title="可用算力不足" onClose={() => setRevealOpen(false)}>
+        <p>当前还剩 {state.device.credits} 算力。你可以去值班，回答问题赚取算力。</p>
+        <div className="modal-actions">
+          <button className="ghost-btn" onClick={onOpenTokens}>查看算力</button>
+          <button className="pill-btn" onClick={onGoWorker}>去值班</button>
+        </div>
+      </Modal>
+      <Modal open={!!adultPrompt} title="确认已满 18 周岁" onClose={() => setAdultPrompt(null)} dismissible={!confirming}>
+        <p>图片和语音模式仅限成年人使用。请确认你已满 18 周岁，并同意不发送色情、暴力或违法内容。</p>
+        <div className="modal-actions">
+          <button className="ghost-btn" disabled={confirming} onClick={() => setAdultPrompt(null)}>取消</button>
+          <button className="pill-btn" disabled={confirming} onClick={() => void confirmAdult()}>
+            {confirming ? "正在确认…" : "确认并发送"}
+          </button>
+        </div>
+      </Modal>
+    </main>
   );
 }
 

@@ -67,6 +67,26 @@ type DbProject = {
 
 const CONTEXT_TURN_LIMIT = 6;
 
+// Keep system messages consistent for both old and new notifications.
+function formatNotification(item: NotificationRecord): NotificationRecord {
+  switch (item.kind) {
+    case "answer":
+      return { ...item, title: "你的问题有回答了", body: item.body || "打开对话，看看对方发来的回答。" };
+    case "project":
+      return { ...item, title: "有人想继续和你聊", body: "你收到了一份长期项目委托。" };
+    case "project_answer":
+      return { ...item, title: "长期项目有新回复", body: "对方回复了你的项目消息。" };
+    case "super_like":
+      return { ...item, title: "收到超级赞", body: "有人给你的回答送了一个超级赞，你获得了 1 算力。" };
+    case "rating":
+      return item.data?.value === "up"
+        ? { ...item, title: "收到一个赞", body: "有人赞同你的回答。" }
+        : { ...item, title: "收到一条反馈", body: "有人对你的回答点了不赞同。" };
+    default:
+      return item;
+  }
+}
+
 export function buildAnswerRecord(
   answer: DbAnswer,
   worker: { display_name: string; model_color: number; model_level: number } | undefined,
@@ -78,7 +98,7 @@ export function buildAnswerRecord(
     id: answer.id,
     question_id: answer.question_id,
     worker_device_id: answer.worker_device_id,
-    worker_name: worker?.display_name || "匿名碳基模型",
+    worker_name: worker?.display_name || "匿名碳基小模型",
     worker_color: worker?.model_color ?? 0,
     worker_level: worker?.model_level ?? 0,
     text: answer.text,
@@ -260,9 +280,9 @@ export async function buildAppState(
         .limit(50),
       supabase
         .from("worker_sessions")
-        .select("device_id")
+        .select("device_id,devices!inner(last_seen)")
         .eq("online", true)
-        .gte("last_seen", new Date(Date.now() - 25_000).toISOString()),
+        .gte("devices.last_seen", new Date(Date.now() - 75_000).toISOString()),
       supabase
         .from("questions")
         .select("id,device_id")
@@ -303,7 +323,8 @@ export async function buildAppState(
             .in("answer_id", answerIds)
         : Promise.resolve({ data: [] }),
       currentQuestionId
-        ? supabase.from("questions").select("*").eq("id", currentQuestionId).maybeSingle()
+        ? supabase.from("questions").select("*").eq("id", currentQuestionId)
+          .eq("assigned_device_id", deviceId).eq("status", "assigned").maybeSingle()
         : Promise.resolve({ data: null }),
       (projectsResult.data ?? []).length
         ? supabase
@@ -457,7 +478,7 @@ export async function buildAppState(
       title: project.title,
       role: isOwner ? "owner" : "worker",
       partner_id: partnerId,
-      partner_name: partner?.display_name || (isOwner ? "匿名碳基模型" : "匿名用户"),
+      partner_name: partner?.display_name || (isOwner ? "匿名碳基小模型" : "匿名用户"),
       partner_color: partner?.model_color ?? 0,
       unread: isOwner ? project.unread_owner : project.unread_worker,
       pending_count: rows.filter((row) => row.status === "pending").length,
@@ -510,7 +531,7 @@ export async function buildAppState(
           : Math.max(12, Math.ceil((queuedRows.length * 35) / Math.max(1, onlineWorkers))),
     },
     projects,
-    notifications: (notificationsResult.data ?? []) as NotificationRecord[],
+    notifications: ((notificationsResult.data ?? []) as NotificationRecord[]).map(formatNotification),
     ledger: (ledgerResult.data ?? []) as LedgerRecord[],
     blocks: blockRows.map((row) => ({
       ...row,

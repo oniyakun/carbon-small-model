@@ -1,0 +1,80 @@
+.conversation {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  font-size: 15px;
+  line-height: 1.75;
+}
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 16px;
+  align-items: baseline;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 20px;
+}
+
+.heading time,
+.notice {
+  font-size: 13px;
+  color: var(--mute);
+}
+
+.question {
+  align-self: flex-end;
+  white-space: pre-wrap;
+  max-width: min(86%, 560px);
+  padding: 10px 16px;
+  border-radius: 20px;
+  background: var(--bub);
+}
+
+.answer h2 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 0 6px;
+}
+
+.answer p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.card summary {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 40px;
+  width: fit-content;
+  color: var(--mute);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.card summary::-webkit-details-marker {
+  display: none;
+}
+
+.card summary:hover,
+.card[open] summary {
+  color: var(--ink);
+}
+
+.card[open] svg:last-child {
+  transform: rotate(180deg);
+}
+
+.card a {
+  display: block;
+  width: min(100%, 520px);
+  margin-top: 8px;
+}
+
+.card img {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}

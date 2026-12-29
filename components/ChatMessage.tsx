@@ -1,12 +1,15 @@
 "use client";
 
-/* eslint-disable @next/next/no-img-element */
+import { useRef, useState } from "react";
+import { AnswerImage } from "./AnswerTools";
+import { AnchoredPanel } from "./AnchoredPanel";
 
 import {
   Ban,
   Brush,
   Copy,
   Flag,
+  Ellipsis,
   FolderPlus,
   Image as ImageIcon,
   MessageCircle,
@@ -19,7 +22,7 @@ import {
 import { motion, useReducedMotion } from "motion/react";
 import type { AnswerRecord, QuestionRecord } from "@/lib/types";
 import { MODES } from "@/lib/config";
-import { EASE_OUT, RISE, riseTransition } from "@/lib/motion";
+import { EASE_OUT, RISE, riseTransition, SPRING } from "@/lib/motion";
 import { cn, formatTime } from "@/lib/utils";
 
 const MODE_ICONS = {
@@ -32,6 +35,7 @@ const MODE_ICONS = {
 interface ChatMessageProps {
   question: QuestionRecord;
   reveal?: boolean;
+  busy: boolean;
   onRate: (answer: AnswerRecord, value: "up" | "down" | "none") => void;
   onSuper: (answer: AnswerRecord) => void;
   onReport: (question: QuestionRecord, answer: AnswerRecord, blockOnly?: boolean) => void;
@@ -58,7 +62,7 @@ function splitSegments(text: string) {
   let current = "";
   for (const char of text) {
     current += char;
-    if (SEGMENT_BREAK.includes(char)) {
+    if (segments.length < 15 && SEGMENT_BREAK.includes(char)) {
       segments.push(current);
       current = "";
     }
@@ -72,6 +76,7 @@ function AnswerText({ text, reveal }: { text: string; reveal: boolean }) {
   const segments = reveal && !reduce ? splitSegments(text) : [text];
   const step = Math.min(0.085, 1.1 / Math.max(1, segments.length));
 
+  if (!reveal || reduce) return <p className="answer-text">{text}</p>;
   return (
     <p className="answer-text">
       {segments.map((segment, index) => (
@@ -95,6 +100,7 @@ function AnswerText({ text, reveal }: { text: string; reveal: boolean }) {
 export function ChatMessage({
   question,
   reveal = false,
+  busy,
   onRate,
   onSuper,
   onReport,
@@ -102,6 +108,12 @@ export function ChatMessage({
   onShare,
   onCopy,
 }: ChatMessageProps) {
+  const [more, setMore] = useState(false);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const closeMore = () => {
+    moreButton.current?.focus({ preventScroll: true });
+    setMore(false);
+  };
   const answer = question.answer;
   const reduce = useReducedMotion();
   const mode = MODES[question.mode] ?? MODES.normal;
@@ -118,14 +130,10 @@ export function ChatMessage({
       <motion.div
         className="message-user"
         initial={
-          reduce ? { opacity: 0 } : { opacity: 0, x: RISE.md, scale: 0.98 }
+          reduce || !reveal ? false : { opacity: 0, x: RISE.md, scale: 0.98 }
         }
         animate={{ opacity: 1, x: 0, scale: 1 }}
-        transition={
-          reduce
-            ? { duration: 0.2 }
-            : { type: "spring", stiffness: 172, damping: 22, mass: 0.8 }
-        }
+        transition={SPRING.snappy}
       >
         <div className="user-bubble">{question.text}</div>
         <div className="mode-chip">
@@ -141,7 +149,7 @@ export function ChatMessage({
       {answer ? (
         <motion.div
           className="answer-block"
-          initial={reduce ? { opacity: 0 } : { opacity: 0, y: RISE.sm }}
+          initial={reduce || !reveal ? false : { opacity: 0, y: RISE.sm }}
           animate={{ opacity: 1, y: 0 }}
           transition={reduce ? { duration: 0.2 } : riseTransition}
         >
@@ -166,16 +174,16 @@ export function ChatMessage({
           {answer.image_url && (
             <motion.div
               className="answer-media"
-              initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.985 }}
+              initial={reduce || !reveal ? false : { opacity: 0, scale: 0.985 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={
                 reduce ? { duration: 0.2 } : { ...riseTransition, delay: 0.14 }
               }
             >
-              <img
+              <AnswerImage
                 src={answer.image_url}
                 alt={question.mode === "draw" ? "碳基小模型绘制的作品" : "碳基小模型的图片回答"}
-                loading="lazy"
+                blur={answer.blur}
               />
             </motion.div>
           )}
@@ -196,92 +204,57 @@ export function ChatMessage({
 
           <motion.div
             className="answer-actions"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
+            initial={reduce || !reveal ? false : { opacity: 0, visibility: "hidden" }}
+            animate={{ opacity: 1, visibility: "visible" }}
             transition={{ duration: 0.32, ease: EASE_OUT, delay: actionDelay }}
           >
-              {(answer.text || answer.speech_text) && (
-                <button
-                  className="answer-action"
-                  onClick={() => onCopy(answer.text || answer.speech_text || "")}
-                  aria-label="复制回答"
-                >
-                  <Copy size={14} /> 复制
+            {(answer.text || answer.speech_text) && (
+              <button className="answer-action" title="复制回答" aria-label="复制回答"
+                onClick={() => onCopy(answer.text || answer.speech_text || "")}>
+                <Copy size={16} />
+              </button>
+            )}
+            {(["up", "down"] as const).map((rating) => {
+              const positive = rating === "up";
+              const label = positive ? "赞同这个回答" : "不赞同这个回答";
+              const Icon = positive ? ThumbsUp : ThumbsDown;
+              return (
+                <button key={rating} className="answer-action" title={label} aria-label={label}
+                  aria-pressed={answer.my_rating === rating} disabled={busy}
+                  onClick={() => onRate(answer, answer.my_rating === rating ? "none" : rating)}>
+                  <Icon size={16} />
+                  {(positive ? answer.up_count : answer.down_count) || null}
                 </button>
-              )}
-              <button
-                className={cn(
-                  "answer-action",
-                  answer.my_rating === "up" && "active",
+              );
+            })}
+            <button className={cn("answer-action super", answer.my_super_count > 0 && "active")}
+              title="超级赞，消耗 1 算力" aria-label="超级点赞，花费 1 算力" disabled={busy}
+              onClick={() => onSuper(answer)}>
+              <Star size={16} fill={answer.my_super_count > 0 ? "currentColor" : "none"} />
+              {answer.super_count || null}
+            </button>
+            <button className="answer-action" title="分享" aria-label="分享" onClick={() => onShare(question, answer)}>
+              <Share2 size={16} />
+            </button>
+            <button className="answer-action" ref={moreButton} onClick={() => setMore(!more)}
+              title="更多操作" aria-label="更多操作" aria-expanded={more}><Ellipsis size={18} /></button>
+            {more && (
+              <AnchoredPanel anchor={moreButton} label="回答操作" close={() => setMore(false)}>
+                {!answer.is_demo && (
+                  <button onClick={() => { closeMore(); onProject(question, answer); }}>
+                    <FolderPlus size={16} />建立长期项目
+                  </button>
                 )}
-                onClick={() =>
-                  onRate(answer, answer.my_rating === "up" ? "none" : "up")
-                }
-                aria-label="赞同这个回答"
-                aria-pressed={answer.my_rating === "up"}
-              >
-                <ThumbsUp size={14} /> {answer.up_count || "赞"}
-              </button>
-              <button
-                className={cn(
-                  "answer-action",
-                  answer.my_rating === "down" && "active",
-                )}
-                onClick={() =>
-                  onRate(answer, answer.my_rating === "down" ? "none" : "down")
-                }
-                aria-label="不赞同这个回答"
-                aria-pressed={answer.my_rating === "down"}
-              >
-                <ThumbsDown size={14} /> {answer.down_count || "踩"}
-              </button>
-              <button
-                className={cn(
-                  "answer-action super",
-                  answer.my_super_count > 0 && "active",
-                )}
-                onClick={() => onSuper(answer)}
-                aria-label="超级点赞，花费 1 算力"
-              >
-                <Star
-                  size={14}
-                  fill={answer.my_super_count > 0 ? "currentColor" : "none"}
-                />
-                超级赞
-                {answer.super_count > 0 && ` ${answer.super_count}`}
-              </button>
-              <button
-                className="answer-action"
-                onClick={() => onShare(question, answer)}
-              >
-                <Share2 size={14} /> 分享
-              </button>
-              {!answer.is_demo && (
-                <button
-                  className="answer-action"
-                  onClick={() => onProject(question, answer)}
-                >
-                  <FolderPlus size={14} /> 长期项目
-                </button>
-              )}
-              <button
-                className="answer-action"
-                onClick={() => onReport(question, answer)}
-              >
-                <Flag size={14} /> 举报
-              </button>
-              <button
-                className="answer-action danger-quiet"
-                onClick={() => onReport(question, answer, true)}
-              >
-                <Ban size={14} /> 禁用
-              </button>
+                <button onClick={() => { closeMore(); onReport(question, answer); }}><Flag size={16} />举报回答</button>
+                <button onClick={() => { closeMore(); onReport(question, answer, true); }}><Ban size={16} />屏蔽这位模型</button>
+              </AnchoredPanel>
+            )}
           </motion.div>
         </motion.div>
       ) : question.status === "expired" ? (
         <div className="chat-expired">
           <Ban size={15} aria-hidden="true" />
-          <span>这次没有等到碳基小模型的回答。可以再问一次，或者换你上场。</span>
+          <span>等待超时，暂时没有收到回答。</span>
         </div>
       ) : null}
     </article>

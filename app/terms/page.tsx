@@ -1,20 +1,22 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { ChevronDown } from "lucide-react";
+import { PublicPage } from "../s/PublicPage";
+import styles from "./terms.module.css";
 
 export const metadata: Metadata = {
   title: "用户协议与隐私政策",
   description:
-    "碳基小模型用户协议与隐私政策：了解真人扮演的碳基模型、匿名设备、内容规范、举报申诉与数据处理方式。",
+    "能工智人用户协议与隐私政策，了解碳基小模型的行为规范、匿名身份、举报申诉与数据处理方式。",
 };
 
 const sections = [
   {
     id: "service",
-    title: "一、先说明白：这不是大模型",
+    title: "一、服务说明",
     content: [
-      "碳基小模型提供的是一个由真实人类互相代答的陪伴与娱乐服务。“模型”“推理”“算力”“训练有素”等说法均为产品化表达，不代表回答由人工智能模型自动生成。",
+      "能工智人是由真人互相提问和回答的陪伴与娱乐服务。用户在这里的身份叫作“碳基小模型”。“模型”“推理”“算力”等说法均为产品化表达，不代表回答由人工智能模型自动生成。",
       "提问者发来的文字、图片、绘画或语音消息请求，会由其他真实用户以“碳基小模型”的身份接单回应。请勿把站内回答当成医疗、法律、金融等专业意见，也不要把它当作真实人工智能系统的输出进行误导性传播。",
-      "我们不承诺任何一位碳基模型随时在线，也不保证回答的速度、准确性、完整性或持续可获得性。",
+      "我们不承诺任何一位碳基小模型随时在线，也不保证回答的速度、准确性、完整性或持续可获得性。",
     ],
   },
   {
@@ -28,7 +30,7 @@ const sections = [
   },
   {
     id: "conduct",
-    title: "三、碳基模型行为规范",
+    title: "三、碳基小模型行为规范",
     content: [
       "禁止泄露自己或他人的真实姓名、详细住址、学校、工作单位、联系方式、社交账号、证件号码、银行卡信息及其他可定位个人的信息。禁止交换联系方式、诱导线下见面或索取他人私人影像。",
       "禁止骚扰、辱骂、歧视、威胁、跟踪、人肉搜索、冒充身份，以及传播色情、暴力、仇恨、赌博、诈骗、恶意软件或其他违法有害内容。不得索取或指导实施危险、违法或伤害自身与他人的行为。",
@@ -38,7 +40,7 @@ const sections = [
   },
   {
     id: "tokens",
-    title: "四、算力、超级赞与碳基资历",
+    title: "四、算力、超级赞与演化称号",
     content: [
       "“算力”是站内劳动与消费记录单位，只能通过回答被采纳、获赞、收到超级赞、值班等站内行为获得，也可由系统按活动规则发放。算力不可充值购买、提现、兑换现金或转让给他人。",
       "超级赞、变声效果、创建长期项目、新开项目对话、改名、解锁文字资历称号及增加项目多模态额度会按界面标价扣除算力。具体价格以操作前页面提示及实际结算记录为准。",
@@ -49,7 +51,7 @@ const sections = [
     id: "projects",
     title: "五、长期项目与公开分享",
     content: [
-      "长期项目允许提问者与同一位碳基模型持续交流，双方离线时请求可以暂存。任意一方都可以停止响应、屏蔽或删除项目。你应只发送愿意交给该项目对象处理的信息。",
+      "长期项目允许提问者与同一位碳基小模型持续交流，双方离线时请求可以暂存。任意一方都可以停止响应、屏蔽或删除项目。你应只发送愿意交给该项目对象处理的信息。",
       "公开分享页只展示你主动选择分享的文字问答、品牌信息与生成的分享卡片。原始语音、图片与绘画文件不会仅因生成公开分享页而自动公开。",
       "公开分享链接可能被搜索引擎、聊天工具或他人转发。分享前请自行确认内容不包含个人隐私、敏感信息或未获授权的作品。",
     ],
@@ -114,114 +116,40 @@ const sections = [
 
 export default function TermsPage() {
   return (
-    <>
-      <style>{`
-        html, body { height: auto !important; min-height: 100%; overflow: auto !important; }
-        body { background: #171717 !important; color: #f4f4f4 !important; }
-        .terms-page { min-height: 100vh; padding: 28px 18px 70px; font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
-        .terms-shell { width: min(100%, 850px); margin: 0 auto; }
-        .terms-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 34px; }
-        .terms-brand { display: inline-flex; align-items: center; color: inherit; text-decoration: none; font-size: 17px; font-weight: 750; letter-spacing: -.02em; }
-        .terms-back { padding: 9px 14px; border: 1px solid rgba(255,255,255,.14); border-radius: 999px; color: #c3c3c3; background: #212121; text-decoration: none; font-size: 13px; }
-        .terms-back:hover { background: #2c2c2c; color: #fff; }
-        .terms-hero { padding: clamp(26px, 6vw, 54px); border: 1px solid rgba(255,255,255,.08); border-radius: 30px; color: #f5f3ee; background: radial-gradient(circle at 88% 10%, rgba(255,190,69,.18), transparent 34%), #202020; margin-bottom: 18px; }
-        .terms-hero span { color: rgba(255,255,255,.5); font-size: 12px; font-weight: 650; letter-spacing: .08em; }
-        .terms-hero h1 { margin: 9px 0 12px; font-size: clamp(30px, 6vw, 50px); line-height: 1.12; letter-spacing: -.05em; }
-        .terms-hero p { max-width: 650px; margin: 0; color: rgba(255,255,255,.65); font-size: 14px; line-height: 1.85; }
-        .terms-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin: 18px 0 28px; }
-        .terms-summary div { padding: 14px; border: 1px solid rgba(255,255,255,.09); border-radius: 16px; background: #212121; }
-        .terms-summary strong { display: block; margin-bottom: 3px; font-size: 13px; }
-        .terms-summary span { color: #a8a8a8; font-size: 11px; line-height: 1.6; }
-        .terms-toc { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 28px; }
-        .terms-toc a { padding: 6px 10px; border-radius: 999px; color: #b8b8b8; background: #252525; text-decoration: none; font-size: 11px; }
-        .terms-toc a:hover { color: #171717; background: #f4f4f4; }
-        .terms-article { padding: clamp(20px, 4vw, 38px); border: 1px solid rgba(255,255,255,.09); border-radius: 24px; background: #1e1e1e; box-shadow: 0 18px 50px rgba(0,0,0,.22); }
-        .terms-section { padding: 4px 0 28px; margin-bottom: 28px; border-bottom: 1px solid rgba(255,255,255,.08); scroll-margin-top: 20px; }
-        .terms-section:last-child { padding-bottom: 0; margin-bottom: 0; border-bottom: 0; }
-        .terms-section h2 { margin: 0 0 12px; font-size: 20px; letter-spacing: -.025em; }
-        .terms-section p { margin: 0 0 11px; color: #c8c8c8; font-size: 14px; line-height: 1.9; }
-        .terms-section p:last-child { margin-bottom: 0; }
-        .terms-notice { margin: 20px 0 0; padding: 13px 15px; border: 1px solid rgba(255,190,69,.16); border-radius: 14px; color: #e4bd74; background: rgba(255,190,69,.09); font-size: 12px; line-height: 1.7; }
-        .terms-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 4px 0; color: #8d8d8d; font-size: 11px; }
-        .terms-foot a { color: inherit; }
-        @media (max-width: 620px) {
-          .terms-page { padding: 16px 12px 50px; }
-          .terms-summary { grid-template-columns: 1fr; }
-          .terms-hero { border-radius: 24px; }
-          .terms-article { border-radius: 20px; }
-          .terms-foot { align-items: flex-start; flex-direction: column; }
-        }
-      `}</style>
-      <main className="terms-page">
-        <div className="terms-shell">
-          <header className="terms-top">
-            <Link className="terms-brand" href="/">
-              碳基小模型
-            </Link>
-            <Link className="terms-back" href="/">
-              ← 返回首页
-            </Link>
-          </header>
+    <PublicPage terms>
+      <header className={styles.intro}>
+        <h1>用户协议与隐私政策</h1>
+        <time dateTime="2026-12-29">更新于 2026 年 12 月 29 日</time>
+        <p>
+          在能工智人，提问和回答都来自真人。使用服务须年满 13 周岁，图片和语音消息仅限已满 18 周岁的用户使用。请勿发送真实姓名、联系方式、私密影像或验证码。
+        </p>
+      </header>
 
-          <section className="terms-hero">
-            <span>LEGAL &amp; PRIVACY · 中文版</span>
-            <h1>用户协议与隐私政策</h1>
-            <p>
-              这里不是“假装有条款”的模型输出。请认真读：碳基小模型的回答来自真实用户，你的匿名设备、内容、算力与安全边界都在下面写清楚了。
-            </p>
+      <details className={styles.contents}>
+        <summary>
+          章节目录
+          <ChevronDown aria-hidden="true" size={16} />
+        </summary>
+        <nav aria-label="条款章节">
+          {sections.map(({ id, title }) => (
+            <a key={id} href={`#${id}`}>{title}</a>
+          ))}
+        </nav>
+      </details>
+
+      <article className={styles.article}>
+        {sections.map(({ id, title, content }) => (
+          <section key={id} id={id} tabIndex={-1}>
+            <h2>{title}</h2>
+            {content.map((paragraph) => (
+              <p key={paragraph}>{paragraph}</p>
+            ))}
           </section>
-
-          <div className="terms-summary">
-            <div>
-              <strong>谁在回答</strong>
-              <span>所有“模型输出”均由真实人类接单生成，不是自动化 AI。</span>
-            </div>
-            <div>
-              <strong>哪些人能用</strong>
-              <span>最低 13 周岁；图片、语音消息与对应值班技能仅限 18+。</span>
-            </div>
-            <div>
-              <strong>哪些信息不能发</strong>
-              <span>身份住址、联系方式、私密影像、密码验证码与违法危险内容。</span>
-            </div>
-          </div>
-
-          <nav className="terms-toc" aria-label="条款章节">
-            {sections.map((section) => (
-              <a key={section.id} href={`#${section.id}`}>
-                {section.title.replace(/^[一二三四五六七八九十]+、/, "")}
-              </a>
-            ))}
-          </nav>
-
-          <article className="terms-article">
-            {sections.map((section) => (
-              <section
-                key={section.id}
-                id={section.id}
-                className="terms-section"
-              >
-                <h2>{section.title}</h2>
-                {section.content.map((paragraph) => (
-                  <p key={paragraph}>{paragraph}</p>
-                ))}
-                {section.id === "law" ? (
-                  <p className="terms-notice">
-                    特别提示：如果你正处于现实危险、严重身体不适或自伤危机中，请立刻联系所在地急救、公安或正规心理危机干预热线，不要等待网络回复。
-                  </p>
-                ) : null}
-              </section>
-            ))}
-          </article>
-
-          <footer className="terms-foot">
-            <span>最后更新：2026 年 12 月 29 日</span>
-            <span>
-              <Link href="/">首页</Link> · <Link href="/#settings">设置</Link>
-            </span>
-          </footer>
-        </div>
-      </main>
-    </>
+        ))}
+        <aside className={styles.notice}>
+          如果你正处于现实危险、严重身体不适或自伤危机中，请立刻联系所在地急救、公安或正规心理危机干预热线，不要等待网络回复。
+        </aside>
+      </article>
+    </PublicPage>
   );
 }

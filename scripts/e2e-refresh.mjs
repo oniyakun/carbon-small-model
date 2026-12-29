@@ -1,9 +1,10 @@
 import { chromium } from "@playwright/test";
 import assert from "node:assert/strict";
 
-const baseURL = process.env.E2E_BASE_URL || "http://localhost:3100";
+const baseURL = process.env.E2E_BASE_URL || "http://localhost:3000";
 const browser = await chromium.launch({
-  executablePath: process.env.E2E_BROWSER || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+  executablePath: process.env.E2E_BROWSER || (process.platform === "win32"
+    ? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" : undefined),
   headless: true,
 });
 const contexts = [];
@@ -39,6 +40,7 @@ try {
   await worker.page.goto(baseURL, { waitUntil: "domcontentloaded" });
   await asker.page.locator(".chat-view").waitFor({ timeout: 60000 });
   await worker.page.locator(".chat-view").waitFor({ timeout: 60000 });
+  assert.equal(await asker.page.locator(".drawer-wordmark").innerText(), "能工智人");
   await asker.page.waitForTimeout(5000);
   const before = requests;
   await asker.page.waitForTimeout(10000);
@@ -71,13 +73,32 @@ try {
   assert.ok(result.ok, result.error);
   const question = result.data;
   await worker.page.locator(".task-window").waitFor({ timeout: 45000 });
-  const workerState = await (await worker.context.request.get(`${baseURL}/api/state`)).json();
-  assert.equal(workerState.worker.current_question?.id, question.questionId, "worker must hold the test question");
+  assert.equal(await worker.page.locator(".task-window blockquote").innerText(), marker);
   console.log("PASS: worker received task window");
   const answer = `验证回答 ${Date.now()}`;
-  await action(worker.context, "answer", { questionId: question.questionId, text: answer, durationSecs: 2 });
+  const editor = worker.page.getByRole("textbox", { name: "文字回答" });
+  await editor.fill(answer);
+  await worker.page.getByRole("button", { name: "举报问题" }).click();
+  await worker.page.getByRole("dialog", { name: "举报问题" }).waitFor();
+  await worker.page.keyboard.press("Escape");
+  await worker.page.getByRole("dialog", { name: "举报问题" }).waitFor({ state: "hidden" });
+  await worker.page.keyboard.press("Escape");
+  await worker.page.locator(".worker-status-pill").click();
+  assert.equal(await editor.inputValue(), answer);
+  console.log("PASS: closing a nested dialog and reopening the task preserves the draft");
+  const reply = worker.page.waitForResponse((response) =>
+    response.url().endsWith("/api/action") && response.request().postDataJSON().action === "answer");
+  await worker.page.getByRole("button", { name: "发送回答" }).click();
+  const submittedReply = await reply;
+  assert.equal(submittedReply.request().postDataJSON().payload.questionId, question.questionId);
+  assert.equal(submittedReply.status(), 200);
   await asker.page.getByText(answer, { exact: false }).first().waitFor({ timeout: 25000 });
   console.log("PASS: asker received the answer without manual refresh");
+  await worker.page.getByRole("button", { name: "我的回答" }).click();
+  await worker.page.locator(".my-answer-entry").filter({ hasText: marker }).click();
+  await worker.page.locator(".my-conversation .answer-text").filter({ hasText: answer }).waitFor();
+  assert.equal(await worker.page.locator(".my-conversation .answer-meta strong").innerText(), "我的回答");
+  console.log("PASS: answer history opens the matching conversation");
 } finally {
   for (const context of created) {
     try { await action(context, "toggle_worker", { online: false }); } catch { /* cleanup continues */ }

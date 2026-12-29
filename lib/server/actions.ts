@@ -5,7 +5,7 @@ import { broadcastRefresh } from "../realtime";
 import { createAdminClient } from "../supabase/admin";
 import type { DeviceRow, ProjectDetail, ProjectMessage, ProjectSummary, ProjectThread } from "../types";
 import { clampText, isMode, randomCode } from "../utils";
-import { uploadDataUrl } from "./media";
+import { MediaError, uploadDataUrl } from "./media";
 import { listMyAnswers, myAnswerConversation } from "./my-answers";
 
 export class ActionError extends Error {
@@ -47,7 +47,7 @@ function translateDbError(error: unknown): never {
     throw new ActionError("当前账号仅可接收文字问题", 403, "RESTRICTED");
   }
   if (message.includes("ALREADY_ANSWERED")) {
-    throw new ActionError("这道题已经被其他模型抢先提交", 409, "ALREADY_ANSWERED");
+    throw new ActionError("这条问题已经有人回答了", 409, "ALREADY_ANSWERED");
   }
   if (message.includes("EXPIRED")) {
     throw new ActionError("任务已超时", 410, "EXPIRED");
@@ -75,20 +75,45 @@ async function rpcOne<T>(
   return value as T;
 }
 
-async function uploadOptional(
+async function uploadMedia(
   supabase: SupabaseClient,
   value: unknown,
-  folder: string,
+  folder: "answers" | "projects" | "shares",
+  kind: "image" | "voice",
 ) {
-  if (typeof value !== "string" || !value.startsWith("data:")) return null;
+  if (typeof value !== "string") throw new ActionError("文件格式不正确");
   try {
-    return await uploadDataUrl(supabase, value, folder);
+    return await uploadDataUrl(supabase, value, folder, kind);
   } catch (error) {
-    if (errorText(error).includes("MEDIA_TOO_LARGE")) {
-      throw new ActionError("媒体文件不能超过 6MB", 413, "MEDIA_TOO_LARGE");
-    }
-    throw new ActionError("媒体上传失败，请重试", 400, errorText(error));
+    if (error instanceof MediaError) throw new ActionError(error.message, 400, "INVALID_MEDIA");
+    throw new ActionError("媒体上传失败，请重试", 502, "UPLOAD_FAILED");
   }
+}
+
+async function answerMedia(
+  db: SupabaseClient,
+  payload: Record<string, unknown>,
+  folder: "answers" | "projects",
+  mode: Mode,
+  device: DeviceRow,
+) {
+  const image = payload.imageDataUrl != null;
+  const voice = payload.audioDataUrl != null;
+  if (image && voice) throw new ActionError("请一次只发送一种回答");
+  if (!image && !voice) {
+    if (typeof payload.text !== "string" || !payload.text.trim()) throw new ActionError("请输入回答");
+    return { imageUrl: null, audioUrl: null };
+  }
+  if (device.restricted || ((mode === "photo" || mode === "voice") && !device.adult)) {
+    throw new ActionError("当前身份无法发送此类回答", 403);
+  }
+  if ((image && mode !== "photo" && mode !== "draw") || (voice && mode !== "voice")) {
+    throw new ActionError("请使用对应的回答方式");
+  }
+  return {
+    imageUrl: image ? await uploadMedia(db, payload.imageDataUrl, folder, "image") : null,
+    audioUrl: voice ? await uploadMedia(db, payload.audioDataUrl, folder, "voice") : null,
+  };
 }
 
 async function getProjectForDevice(
@@ -194,6 +219,7 @@ async function handleToggleWorker(
           skip_until: new Date(Date.now() + 45_000).toISOString(),
         })
         .eq("id", session.current_question_id)
+        .eq("assigned_device_id", device.id)
         .eq("status", "assigned");
     }
   }
@@ -216,8 +242,12 @@ async function handleAnswer(
 ) {
   const questionId = assertString(payload.questionId, "任务", 80);
   const text = typeof payload.text === "string" ? payload.text.trim().slice(0, 2000) : "";
-  const imageUrl = await uploadOptional(supabase, payload.imageDataUrl, "answers");
-  const audioUrl = await uploadOptional(supabase, payload.audioDataUrl, "answers");
+  const { data: question } = await supabase.from("questions")
+    .select("device_id,mode,deadline").eq("id", questionId)
+    .eq("assigned_device_id", device.id).eq("status", "assigned").maybeSingle();
+  if (!question) throw new ActionError("该问题已结束或转交他人", 409);
+  if (question.deadline && Date.parse(question.deadline) <= Date.now()) throw new ActionError("任务已超时", 410);
+  const { imageUrl, audioUrl } = await answerMedia(supabase, payload, "answers", question.mode, device);
   const speechText =
     typeof payload.speechText === "string" ? payload.speechText.trim().slice(0, 2000) : null;
   const voiceEffect = Math.max(0, Math.min(7, Number(payload.voiceEffect) || 0));
@@ -258,9 +288,7 @@ async function handleAnswer(
       p_blur: blur,
       p_demo: false,
     });
-    const { data: question } = await supabase.from("questions")
-      .select("device_id").eq("id", questionId).maybeSingle();
-    await broadcastRefresh([device.id, ...(question ? [question.device_id as string] : [])], true);
+    await broadcastRefresh([device.id, question.device_id], true);
     return result;
   } catch (error) {
     if (chargedEffect) {
@@ -296,7 +324,8 @@ async function handleSkipJob(
   await supabase
     .from("worker_sessions")
     .update({ current_question_id: null, last_seen: new Date().toISOString() })
-    .eq("device_id", device.id);
+    .eq("device_id", device.id)
+    .eq("current_question_id", questionId);
   await broadcastRefresh([device.id], true);
   return { skipped: true };
 }
@@ -360,6 +389,24 @@ async function handleReportAnswer(
     .eq("id", answerId)
     .maybeSingle();
   if (!answer) throw new ActionError("回答不存在", 404);
+  const { data: owned } = await supabase.from("questions").select("id")
+    .eq("id", answer.question_id).eq("device_id", device.id).maybeSingle();
+  if (!owned) throw new ActionError("无法操作该回答", 403);
+  if (block || payload.blockOnly === true) {
+    const { error: blockError } = await supabase.from("worker_blocks").upsert(
+      {
+        device_id: device.id,
+        blocked_device_id: answer.worker_device_id,
+        scope: "answer",
+      },
+      { onConflict: "device_id,blocked_device_id,scope" },
+    );
+    if (blockError) throw new ActionError("屏蔽失败，请重试");
+    if (payload.blockOnly === true) {
+      await broadcastRefresh([device.id]);
+      return { blocked: true };
+    }
+  }
   const { data: report, error } = await supabase
     .from("reports")
     .insert({
@@ -372,16 +419,6 @@ async function handleReportAnswer(
     .select("id")
     .single();
   if (error || !report) throw error ?? new ActionError("举报失败");
-  if (block) {
-    await supabase.from("worker_blocks").upsert(
-      {
-        device_id: device.id,
-        blocked_device_id: answer.worker_device_id,
-        scope: "answer",
-      },
-      { onConflict: "device_id,blocked_device_id,scope" },
-    );
-  }
   await supabase.from("notifications").insert({
     device_id: answer.worker_device_id,
     kind: "answer_reported",
@@ -476,10 +513,13 @@ async function handleProjectGet(
   const projectId = assertString(payload.projectId, "项目", 80);
   const project = await getProjectForDevice(supabase, projectId, device.id);
   const isOwner = project.owner_device_id === device.id;
-  await supabase
-    .from("projects")
-    .update(isOwner ? { unread_owner: 0 } : { unread_worker: 0 })
-    .eq("id", projectId);
+  const unreadField = isOwner ? "unread_owner" : "unread_worker";
+  if (project[unreadField] > 0) {
+    await supabase.from("projects")
+      .update({ [unreadField]: 0 })
+      .eq("id", projectId)
+      .eq(unreadField, project[unreadField]);
+  }
   const [threadsResult, messagesResult, partnerResult] = await Promise.all([
     supabase
       .from("project_threads")
@@ -508,7 +548,7 @@ async function handleProjectGet(
     role: isOwner ? "owner" : "worker",
     partner_id: isOwner ? project.worker_device_id : project.owner_device_id,
     partner_name:
-      partner?.display_name || (isOwner ? "匿名碳基模型" : "匿名用户"),
+      partner?.display_name || (isOwner ? "匿名碳基小模型" : "匿名用户"),
     partner_color: partner?.model_color ?? 0,
     unread: 0,
     pending_count: ((messagesResult.data ?? []) as ProjectMessage[]).filter(
@@ -623,8 +663,14 @@ async function handleProjectAnswer(
 ) {
   const messageId = assertString(payload.messageId, "消息", 80);
   const text = typeof payload.text === "string" ? payload.text.trim().slice(0, 2000) : "";
-  const imageUrl = await uploadOptional(supabase, payload.imageDataUrl, "projects");
-  const audioUrl = await uploadOptional(supabase, payload.audioDataUrl, "projects");
+  const { data: message } = await supabase.from("project_messages")
+    .select("project_id,mode").eq("id", messageId).eq("status", "pending").maybeSingle();
+  if (!message) throw new ActionError("这条消息已经处理或取消", 409);
+  const project = await getProjectForDevice(supabase, message.project_id, device.id);
+  if (project.worker_device_id !== device.id || project.status !== "active") {
+    throw new ActionError("无法回复此项目", 403);
+  }
+  const { imageUrl, audioUrl } = await answerMedia(supabase, payload, "projects", message.mode, device);
   const speechText =
     typeof payload.speechText === "string" ? payload.speechText.trim().slice(0, 2000) : null;
   const voiceEffect = Math.max(0, Math.min(7, Number(payload.voiceEffect) || 0));
@@ -644,12 +690,7 @@ async function handleProjectAnswer(
         : null,
     },
   );
-  const { data: message } = await supabase.from("project_messages")
-    .select("project_id").eq("id", messageId).maybeSingle();
-  const { data: project } = message
-    ? await supabase.from("projects").select("owner_device_id").eq("id", message.project_id).maybeSingle()
-    : { data: null };
-  await broadcastRefresh([device.id, ...(project ? [project.owner_device_id as string] : [])]);
+  await broadcastRefresh([device.id, project.owner_device_id]);
   return result;
 }
 
@@ -833,7 +874,7 @@ async function handleSettings(
   }
   if (action === "upgrade_model") {
     if (device.model_level >= MODEL_COLORS.length - 1) {
-      throw new ActionError("所有模型颜色都已解锁");
+      throw new ActionError("你已解锁全部演化称号");
     }
     const next = MODEL_COLORS[device.model_level + 1];
     await rpcOne<number>(supabase, "spend_credits", {
@@ -1145,7 +1186,7 @@ async function handleRanking(
     return {
       rank: index + 1,
       id: workerId,
-      name: worker?.display_name || "匿名碳基模型",
+      name: worker?.display_name || "匿名碳基小模型",
       mv: worker?.model_color ?? 0,
       level: worker?.model_level ?? 0,
       up: stats.up,
@@ -1175,7 +1216,6 @@ async function handleCreateShare(
 ) {
   const questionId = assertString(payload.questionId, "问题", 80);
   const answerId = assertString(payload.answerId, "回答", 80);
-  const imageUrl = await uploadOptional(supabase, payload.imageDataUrl, "shares");
   const { data: question } = await supabase
     .from("questions")
     .select("id,text,mode")
@@ -1189,6 +1229,8 @@ async function handleCreateShare(
     .eq("question_id", questionId)
     .maybeSingle();
   if (!question || !answer) throw new ActionError("分享内容不存在", 404);
+  const imageUrl = payload.imageDataUrl == null ? null
+    : await uploadMedia(supabase, payload.imageDataUrl, "shares", "image");
   const { data: worker } = await supabase
     .from("devices")
     .select("model_color")

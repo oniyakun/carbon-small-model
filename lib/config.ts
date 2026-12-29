@@ -1,3 +1,8 @@
+export const PRODUCT_NAME = "能工智人";
+export const PRODUCT_TAGLINE = "100% 碳基参数 · 0% 硅基算力";
+export const PRODUCT_DESCRIPTION = "在能工智人，每个回答都来自真人。向另一位碳基小模型提问，或自己值班，用文字、照片、画作和语音回答。";
+export const EVOLUTION_TITLES = ["早期人族", "南方古猿", "能人", "直立人", "海德堡人", "尼安德特人", "智人"];
+
 export type Mode = "normal" | "photo" | "draw" | "voice";
 
 export interface ModeConfig {
@@ -16,7 +21,7 @@ export const MODES: Record<Mode, ModeConfig> = {
     id: "normal",
     label: "文字模式",
     shortLabel: "文字",
-    description: "像 AI 一样陪你聊，答案由真实碳基小模型生成。",
+    description: "请对方用文字回答。",
     cost: 1,
     seconds: [30, 45, 60, 75, 90],
     adult: false,
@@ -26,7 +31,7 @@ export const MODES: Record<Mode, ModeConfig> = {
     id: "photo",
     label: "图片模式",
     shortLabel: "图片",
-    description: "让碳基小模型拍一张照片回答你。",
+    description: "请对方拍张照片。",
     cost: 2,
     seconds: [30, 45, 60, 75, 90],
     adult: true,
@@ -36,7 +41,7 @@ export const MODES: Record<Mode, ModeConfig> = {
     id: "draw",
     label: "绘画模式",
     shortLabel: "绘画",
-    description: "让碳基小模型拿起画笔，为你现场画一张。",
+    description: "请对方现场画一张。",
     cost: 3,
     seconds: [180, 210, 240, 300, 360],
     adult: false,
@@ -46,7 +51,7 @@ export const MODES: Record<Mode, ModeConfig> = {
     id: "voice",
     label: "语音模式",
     shortLabel: "语音",
-    description: "让碳基小模型录一段语音回答你。",
+    description: "请对方录一段语音。",
     cost: 2,
     seconds: [30, 45, 60, 75, 90],
     adult: true,
@@ -176,38 +181,9 @@ export const REPORT_REASONS = {
   ],
 };
 
-export const WAIT_LINES: Record<Mode, string[]> = {
-  normal: [
-    "正在连接碳基模型池…",
-    "正在寻找一位有电的碳基小模型…",
-    "模型正在理解你的问题…",
-    "正在翻找为数不多的脑容量…",
-    "正在组织一句像 AI 的回答…",
-    "正在努力不露馅…",
-  ],
-  photo: [
-    "正在寻找愿意露出现实的碳基模型…",
-    "模型正在挑选值得被拍下的瞬间…",
-    "正在加载碳基镜头…",
-    "照片正在离开相册…",
-  ],
-  draw: [
-    "正在给碳基模型削铅笔…",
-    "模型正在构思第一笔…",
-    "正在努力把脑内画面搬到画布…",
-    "线条还在和橡皮谈判…",
-  ],
-  voice: [
-    "正在寻找愿意开麦的碳基模型…",
-    "模型正在清嗓子…",
-    "正在检查麦克风有没有被猫踩到…",
-    "声音正在路上…",
-  ],
-};
-
 export const NAV_LABELS = {
-  ask: "作为人类来玩",
-  ans: "作为碳基模型值班",
+  ask: "新对话",
+  ans: "模型值班",
   history: "我的回答",
   projects: "长期项目",
   ranking: "模型榜单",

@@ -1,0 +1,89 @@
+.page {
+  --gutter: clamp(18px, 4vw, 32px);
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--ink);
+  background: var(--bg);
+  font-size: 14px;
+  line-height: 1.65;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+  padding-inline: max(var(--gutter), env(safe-area-inset-left)) max(var(--gutter), env(safe-area-inset-right));
+}
+
+.page > * {
+  width: min(100%, 760px);
+  margin-inline: auto;
+  flex-shrink: 0;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.line a {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  text-decoration: none;
+  min-height: 36px;
+}
+
+.bar {
+  padding: calc(12px + env(safe-area-inset-top)) 0 12px;
+}
+
+.brand {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.back,
+.footer {
+  color: var(--mute);
+  font-size: 13px;
+}
+
+.back:hover,
+.footer a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.main {
+  flex-grow: 1;
+  padding: clamp(24px, 5vh, 48px) 0 40px;
+}
+
+.main h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+
+.footer {
+  border-top: 1px solid var(--line);
+  padding: 14px 0 calc(14px + env(safe-area-inset-bottom));
+  font-size: 12px;
+}
+
+.status {
+  max-width: 380px;
+  margin: 15vh auto 0;
+  text-align: center;
+}
+
+.status p {
+  color: var(--mute);
+  margin: 10px 0 20px;
+}

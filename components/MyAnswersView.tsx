@@ -1,13 +1,20 @@
 "use client";
 
-/* eslint-disable @next/next/no-img-element */
-import { useEffect, useState } from "react";
-import { ArrowLeft, ChevronRight, MessageCircle, Search } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ChevronRight, MessageCircle } from "lucide-react";
+import { MODES } from "@/lib/config";
 import type { MyAnswerSummary, QuestionRecord } from "@/lib/types";
 import { formatDate } from "@/lib/utils";
+import { AnswerImage } from "./AnswerTools";
+import { EmptyState, Loading, PageIntro, SearchBox } from "./SecondaryUi";
 import "./secondary.css";
 
-async function readAction<T>(action: string, payload: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+interface AnswerPage {
+  items: MyAnswerSummary[];
+  nextOffset: number | null;
+}
+
+async function readAction<T>(action: string, payload: Record<string, unknown>, signal: AbortSignal): Promise<T> {
   const response = await fetch("/api/action", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, payload }), signal,
@@ -17,88 +24,145 @@ async function readAction<T>(action: string, payload: Record<string, unknown>, s
   return result.data as T;
 }
 
-export function MyAnswersView() {
-  const [items, setItems] = useState<MyAnswerSummary[]>([]);
-  const [next, setNext] = useState<number | null>(null);
-  const [selected, setSelected] = useState<MyAnswerSummary | null>(null);
+function Conversation({ selected, deviceId, onBack }: {
+  selected: MyAnswerSummary;
+  deviceId: string;
+  onBack: () => void;
+}) {
   const [turns, setTurns] = useState<QuestionRecord[] | null>(null);
-  const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const focus = useRef<HTMLElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
+    back.current?.focus({ preventScroll: true });
+    back.current?.closest(".view-scroll")?.scrollTo({ top: 0 });
     const controller = new AbortController();
-    setLoading(true);
-    setError("");
-    const request = selected
-      ? readAction<QuestionRecord[]>("my_answer_conversation", { answerId: selected.answer_id }, controller.signal)
-      : readAction<{ items: MyAnswerSummary[]; nextOffset: number | null }>("my_answers", { offset: 0 }, controller.signal);
-    void request.then((result) => {
-      if (controller.signal.aborted) return;
-      if (Array.isArray(result)) setTurns(result);
-      else { setItems(result.items); setNext(result.nextOffset); }
-    }).catch((reason: unknown) => {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "读取失败");
-    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    void readAction<QuestionRecord[]>("my_answer_conversation", { answerId: selected.answer_id }, controller.signal)
+      .then((data) => { if (!controller.signal.aborted) setTurns(data); })
+      .catch((reason) => { if (!controller.signal.aborted) setError(reason.message || "读取失败"); });
     return () => controller.abort();
   }, [selected, retry]);
 
-  async function loadMore() {
-    if (next === null || loading) return;
-    setLoading(true);
-    setError("");
-    try {
-      const page = await readAction<{ items: MyAnswerSummary[]; nextOffset: number | null }>("my_answers", { offset: next });
-      setItems((current) => [...current, ...page.items]);
-      setNext(page.nextOffset);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "读取失败");
-    } finally { setLoading(false); }
-  }
+  useEffect(() => {
+    if (turns) focus.current?.scrollIntoView({ block: "nearest" });
+  }, [turns]);
 
-  const filtered = items.filter((item) => `${item.question_text} ${item.answer_text}`.toLowerCase().includes(query.trim().toLowerCase()));
   return (
-    <main className="view-page sec-page my-answers-page">
-      {selected ? <>
-        <button className="ghost-btn small" onClick={() => { setSelected(null); setTurns(null); }}><ArrowLeft size={15} /> 返回我的回答</button>
-        <h1>对话记录</h1>
-        <p className="my-answers-hint">这条回答所在对话的完整记录。</p>
-        <div className="message-list my-conversation">
-          {turns?.map((turn) => <article key={turn.id} className="chat-turn">
-            <div className="message-user">
-              <div className="user-bubble">{turn.text}</div>
-            </div>
-            {turn.answer && <div className="answer-block">
-              <div className="answer-meta">
-                <strong>{turn.answer.id === selected.answer_id ? "我的回答" : turn.answer.worker_name}</strong>
-              </div>
-              {(turn.answer.text || turn.answer.speech_text) && <p className="answer-text">{turn.answer.text || turn.answer.speech_text}</p>}
-              {turn.answer.image_url && <div className="answer-media"><img src={turn.answer.image_url} alt="回答图片" /></div>}
-              {turn.answer.audio_url && <div className="chat-audio-card"><audio controls src={turn.answer.audio_url} preload="metadata" /></div>}
-            </div>}
-          </article>)}
-        </div>
-      </> : <>
-        <h1>我的回答</h1>
-        <p className="my-answers-hint">查看你作为碳基小模型完成的回答和对话记录。</p>
-        <label className="sec-search"><Search size={17} aria-hidden="true" />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索已加载的回答" aria-label="搜索已加载的回答" />
-        </label>
-        <div className="sec-stack">
-          {filtered.map((item) => <button key={item.answer_id} className="my-answer-entry" onClick={() => { setTurns(null); setSelected(item); }}>
-            <span><strong>{item.question_text}</strong><small>{item.answer_text || "图片或语音回答"}</small><time>{formatDate(item.created_at)}</time></span>
-            <ChevronRight size={17} aria-hidden="true" />
-          </button>)}
-        </div>
-        {!loading && !error && !filtered.length && <div className="sec-empty"><MessageCircle size={22} />
-          <strong>{query ? "没有匹配的回答" : "还没有回答记录"}</strong>
-          <p>{query ? "试试其他关键词。" : "完成一次值班回答后，记录会出现在这里。"}</p>
+    <>
+      <button type="button" ref={back} className="sec-back" onClick={onBack}>
+        <ArrowLeft size={17} /> 我的回答
+      </button>
+      <h1 className="sr-only">完整对话记录</h1>
+      {error ? <p role="alert">{error} <button type="button" className="ghost-btn small"
+        onClick={() => { setError(""); setRetry((n) => n + 1); }}>重试</button></p>
+        : !turns ? <Loading>正在读取对话…</Loading>
+        : <div className="message-list my-conversation">
+          {turns.map((turn) => {
+            const answer = turn.answer;
+            const mine = answer?.worker_device_id === deviceId;
+            return (
+              <article key={turn.id} ref={turn.id === selected.question_id ? focus : null} className="chat-turn">
+                <div className="message-user">
+                  <div className="user-bubble">{turn.text}</div>
+                  <div className="mode-chip">
+                    {MODES[turn.mode].shortLabel} · <time dateTime={turn.created_at}>{formatDate(turn.created_at)}</time>
+                  </div>
+                </div>
+                {answer ? <div className="answer-block">
+                  <div className="answer-meta">
+                    <strong>{mine ? "我的回答" : answer.worker_name}</strong>
+                    <time dateTime={answer.created_at}>{formatDate(answer.created_at)}</time>
+                  </div>
+                  {(answer.text || answer.speech_text) && <p className="answer-text">{answer.text || answer.speech_text}</p>}
+                  {answer.image_url && <div className="answer-media">
+                    <AnswerImage src={answer.image_url} alt="回答图片" blur={answer.blur} />
+                  </div>}
+                  {answer.audio_url && <div className="chat-audio-card">
+                    <audio controls src={answer.audio_url} preload="metadata" aria-label="语音回答" />
+                  </div>}
+                </div> : <p className="sec-muted-note">{turn.status === "expired" ? "问题已超时" : "等待回答"}</p>}
+              </article>
+            );
+          })}
         </div>}
-        {next !== null && <button className="ghost-btn small" disabled={loading} onClick={() => void loadMore()}>加载更多</button>}
-      </>}
-      {loading && <p className="my-answers-hint" role="status">正在读取…</p>}
-      {error && <p role="alert">{error} <button className="ghost-btn small" onClick={() => setRetry((n) => n + 1)}>重试</button></p>}
-    </main>
+    </>
+  );
+}
+
+export function MyAnswersView({ deviceId }: { deviceId: string }) {
+  const [items, setItems] = useState<MyAnswerSummary[]>([]);
+  const [next, setNext] = useState<number | null>(null);
+  const [selected, setSelected] = useState<MyAnswerSummary | null>(null);
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [offset, setOffset] = useState({ start: 0 });
+  const lastSelected = useRef<HTMLButtonElement | null>(null);
+  const scrollTop = useRef(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void readAction<AnswerPage>("my_answers", { offset: offset.start }, controller.signal)
+      .then((page) => {
+        if (controller.signal.aborted) return;
+        setItems((previous) => {
+          const entries = new Map(previous.map((item) => [item.answer_id, item]));
+          for (const item of page.items) entries.set(item.answer_id, item);
+          return Array.from(entries.values());
+        });
+        setNext(page.nextOffset);
+      })
+      .catch((reason) => { if (!controller.signal.aborted) setError(reason.message || "读取失败"); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [offset]);
+
+  useEffect(() => {
+    if (selected || !lastSelected.current) return;
+    lastSelected.current.closest(".view-scroll")?.scrollTo({ top: scrollTop.current });
+    lastSelected.current.focus({ preventScroll: true });
+    lastSelected.current = null;
+  }, [selected]);
+
+  const needle = query.trim().toLowerCase();
+  const filtered = items.filter((item) =>
+    `${item.question_text} ${item.answer_text}`.toLowerCase().includes(needle));
+
+  return (
+    <section className="view-page sec-page my-answers-page">
+      <div hidden={!!selected}>
+        <PageIntro title="我的回答" description="回顾你值班时的回答，打开任意一条即可查看完整对话。" />
+        <SearchBox query={query} onChange={setQuery} placeholder={next === null ? "搜索问题或回答" : "搜索已加载的问题或回答"} />
+        <div className="sec-stack">
+          {filtered.map((item) => (
+            <button type="button" key={item.answer_id} className="my-answer-entry" onClick={(event) => {
+              lastSelected.current = event.currentTarget;
+              scrollTop.current = event.currentTarget.closest(".view-scroll")?.scrollTop ?? 0;
+              setSelected(item);
+            }}>
+              <span>
+                <strong>{item.question_text}</strong>
+                <small>{item.answer_text || `[${MODES[item.mode].shortLabel}回答]`}</small>
+              </span>
+              <time dateTime={item.created_at}>{formatDate(item.created_at)}</time>
+              <ChevronRight size={17} aria-hidden />
+            </button>
+          ))}
+        </div>
+        {!loading && !error && !filtered.length && <EmptyState icon={<MessageCircle size={24} />}
+          title={needle ? "没有匹配的回答" : "还没有回答记录"}
+          text={needle ? "试试其他关键词。" : "值班时提交的回答会保存在这里。"} />}
+        {loading ? <Loading>正在读取回答…</Loading> : <>
+          {error && <p role="alert">{error}</p>}
+          {(error || next !== null) && <button type="button" className="ghost-btn small sec-more"
+            onClick={() => { setError(""); setLoading(true); setOffset({ start: next ?? 0 }); }}>
+            {error ? "重试" : "加载更多"}
+          </button>}
+        </>}
+      </div>
+      {selected && <Conversation selected={selected} deviceId={deviceId} onBack={() => setSelected(null)} />}
+    </section>
   );
 }

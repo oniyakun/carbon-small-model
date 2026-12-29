@@ -1,31 +1,32 @@
 import type { Metadata, Viewport } from "next";
 import { Analytics } from "@vercel/analytics/next";
 import { MotionProvider } from "@/components/Motion";
+import { PRODUCT_DESCRIPTION, PRODUCT_NAME } from "@/lib/config";
 import "./globals.css";
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+const title = `${PRODUCT_NAME}｜今天想问人类什么？`;
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "碳基小模型｜100% 碳基参数，0% 硅基算力",
-    template: "%s｜碳基小模型",
+    default: title,
+    template: `%s｜${PRODUCT_NAME}`,
   },
-  description:
-    "最古老，也最新鲜的人工智能。由真实碳基小模型为你生成回答，支持文字、图片、绘画与语音消息。",
-  applicationName: "碳基小模型",
+  description: PRODUCT_DESCRIPTION,
+  applicationName: PRODUCT_NAME,
   manifest: "/manifest.webmanifest",
   openGraph: {
     type: "website",
     locale: "zh_CN",
-    siteName: "碳基小模型",
-    title: "碳基小模型｜最古老，也最新鲜的人工智能",
-    description: "100% 碳基参数，0% 硅基算力。今天想问点什么？",
+    siteName: PRODUCT_NAME,
+    title,
+    description: PRODUCT_DESCRIPTION,
   },
   twitter: {
     card: "summary",
-    title: "碳基小模型｜最古老，也最新鲜的人工智能",
-    description: "100% 碳基参数，0% 硅基算力。",
+    title,
+    description: PRODUCT_DESCRIPTION,
   },
 };
 
@@ -33,7 +34,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#171717",
+  themeColor: "#181818",
   colorScheme: "dark",
 };
 
