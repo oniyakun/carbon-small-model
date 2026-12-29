@@ -158,8 +158,8 @@ async function launchScreen() {
   console.log("PASS line animation, 5 viewport sizes, reduced motion, connection error and keyboard retry");
 }
 
-// Hold the first state response at a known animation phase. The original
-// launch path should remain the only visible underline until it settles.
+// Release the first response at different times. The pen should draw one
+// continuous stroke above the domain and settle into the welcome underline.
 async function connectedUnderline() {
   const {page,holdRead}=await setup();
   for (const [width,height,elapsed] of [[1260,812,880],[390,844,2730]]) {
@@ -173,16 +173,33 @@ async function connectedUnderline() {
         animation.pause();
         animation.currentTime=ms;
       }
-      window.linkMetrics={linked:false,blocked:false,otherStroke:false,error:Infinity};
+      const nib=document.querySelector("[data-nib]");
+      const original=ink.getAttribute("d");
+      window.linkMetrics={linked:false,blocked:false,otherStroke:false,error:Infinity,
+        restarted:false,progress:0,crossesDomain:false,startsAtTitle:false};
+      // A busy browser can remove the overlay between two test animation frames.
+      // Observe each draw, including the final update before unmount.
+      const trackPen=new MutationObserver(()=>{
+        const progress=-parseFloat(nib.style.strokeDashoffset);
+        if(!Number.isFinite(progress))return;
+        const metrics=window.linkMetrics;
+        metrics.restarted ||= progress<metrics.progress;
+        metrics.progress=progress;
+      });
+      trackPen.observe(nib,{attributes:true,attributeFilter:["style"]});
       const monitor=()=>{
         const target=document.querySelector("[data-welcome-line]");
         const screen=ink.closest(".loading-screen");
-        if(!ink.isConnected) return;
+        if(!ink.isConnected) { trackPen.disconnect(); return; }
         if(target && screen?.dataset.linking==="true"){
           const metrics=window.linkMetrics;
           metrics.linked=true;
           metrics.blocked ||= !screen.inert || getComputedStyle(screen).pointerEvents!=="none";
           metrics.otherStroke ||= getComputedStyle(target).visibility!=="hidden";
+          const d=ink.getAttribute("d");
+          const bounds=ink.getBBox();
+          metrics.startsAtTitle ||= d.startsWith(original) && d.split("M").length===2;
+          metrics.crossesDomain ||= bounds.y+bounds.height>=116;
           const end=path=>path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM());
           const a=end(ink),b=end(target);
           metrics.error=Math.hypot(a.x-b.x,a.y-b.y);
@@ -195,11 +212,12 @@ async function connectedUnderline() {
     await expect(page.locator(".chat-view")).toBeVisible();
     await expect(page.locator(".loading-screen")).toHaveCount(0);
     const metrics=await page.evaluate(()=>window.linkMetrics);
-    assert(metrics.linked && !metrics.blocked && !metrics.otherStroke && metrics.error<1,
+    assert(metrics.linked && !metrics.blocked && !metrics.otherStroke && metrics.error<1 &&
+      metrics.startsAtTitle && !metrics.crossesDomain && !metrics.restarted && metrics.progress>=99.9,
       "underline at "+width+"px "+JSON.stringify(metrics));
     await expect(page.locator("[data-welcome-line]")).toBeVisible();
   }
-  console.log("PASS one continuous stroke on desktop and mobile, no duplicate or blocking overlay");
+  console.log("PASS heart transition on desktop and mobile, uninterrupted pen, no domain overlap or duplicate line");
 }
 
 async function chat() {

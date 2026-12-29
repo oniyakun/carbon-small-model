@@ -13,24 +13,27 @@
 .screen[inert] {
   pointer-events: none;
   overflow: hidden;
+}
+.screen[inert]:not([data-linking]) {
   background-color: transparent;
   transition: background-color .2s var(--ease-out);
 }
-.screen[inert] :is(.trail, .tip) { animation-play-state: paused; }
-.screen[inert] :is(.lettering > g, .status, button),
-.screen[inert]:not([data-linking]) :is(.trail, .tip) {
+.screen[inert] :is(.lettering > g, .status, button) {
   opacity: 0;
   transition: opacity .18s var(--ease-out);
 }
-.screen[data-linking] stop {
-  stop-color: var(--iris);
-  transition: stop-color .34s .16s ease;
+.lettering stop {
+  stop-color: currentColor;
+  stop-color: color-mix(in srgb,
+    color-mix(in srgb, currentColor, #ffadc4 var(--ink-rose, 0%)),
+    var(--iris) var(--ink-iris, 0%));
 }
 .screen[data-linking] {
-  transition-duration: .32s;
+  background-color: color-mix(in srgb, var(--bg) var(--curtain, 100%), transparent);
 }
 .screen[data-linking] .lettering > g {
-  transition: opacity .24s ease;
+  transition: none;
+  opacity: var(--word-alpha, 1);
 }
 .center {
   margin: auto;
@@ -61,14 +64,8 @@
   transform-origin: 35px 64px;
   animation: lift var(--cycle) ease-in-out infinite;
 }
-.trail, .tip { animation: trace var(--cycle) linear infinite; }
-.trail { stroke-dasharray: 100 101; }
-.tip { stroke-dasharray: .01 100.1; animation-name: travel; }
-
-/* The two l's blink while the bottom of the o becomes a smile. */
-.eye, .upper, .smile { transform-origin: 216px 14px; animation: blink var(--cycle) ease-in-out infinite; }
-.upper { animation-name: open; transform-origin: 216px 17px; }
-.smile { animation-name: smile; transform-origin: 216px 17px; }
+.trail, .tip { opacity: 0; }
+.tip { stroke-dasharray: .01 100.1; }
 @keyframes write {
   from { stroke-dashoffset: 1; opacity: 0; }
   12% { opacity: 1; }
@@ -79,37 +76,8 @@
   19% { transform: translateY(-4px) scale(1.01, 1.04); }
   26% { transform: scale(1.015, .98); }
 }
-@keyframes trace {
-  0%, 11% { stroke-dashoffset: 100; opacity: 0; }
-  13% { stroke-dashoffset: 95; opacity: 1; }
-  34%, 40% { stroke-dashoffset: 28; opacity: 1; }
-  53% { stroke-dashoffset: 0; opacity: 1; }
-  67%, 100% { stroke-dashoffset: -100; opacity: 0; }
-}
-@keyframes travel {
-  0%, 11% { stroke-dashoffset: 0; opacity: 0; }
-  13% { stroke-dashoffset: -5; opacity: 1; }
-  34%, 40% { stroke-dashoffset: -72; opacity: 1; }
-  53%, 60% { stroke-dashoffset: -99.99; opacity: 1; }
-  67%, 100% { stroke-dashoffset: -99.99; opacity: 0; }
-}
-@keyframes blink {
-  0%, 50%, 82%, 100% { transform: none; }
-  57%, 63%, 70%, 76% { transform: translateY(-4px) scaleY(.29); }
-  66% { transform: translateY(-4px) scaleY(.05); }
-}
-@keyframes open {
-  0%, 50%, 82%, 100% { transform: none; opacity: 1; }
-  56%, 76% { transform: scaleY(0); opacity: 0; }
-}
-@keyframes smile {
-  0%, 50%, 82%, 100% { transform: none; }
-  58%, 75% { transform: translateY(2px) scale(1.26,.85); }
-}
-.screen[data-offline=true] :is(.glyph,.eye,.upper,.smile) { animation: none; }
-.screen[data-offline=true] :is(.tip,.trail) { display: none; }
+.screen[data-offline=true] .glyph { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .screen * { animation: none !important; }
-  .tip { display: none; }
-  .trail { stroke-dashoffset: 28; }
+  .trail { opacity: 1; }
 }

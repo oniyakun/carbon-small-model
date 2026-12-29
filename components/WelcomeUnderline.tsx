@@ -15,6 +15,17 @@ export function WelcomeUnderline() {
 }
 
 const unit = (value: number) => Math.min(1, Math.max(0, value));
+const smooth = (t: number) => t * t * (3 - 2 * t);
+
+// Start and end at the bottom of the heart. The entry and exit continue
+// the two diagonals, so the pen crosses itself without lifting.
+function heartLoop(x: number, y: number, size: number) {
+  const point = (dx: number, dy: number) => `${x + dx * size} ${y + dy * size}`;
+  return `C${point(-16, -14)} ${point(-52, -39)} ${point(-52, -61)}` +
+    `C${point(-52, -91)} ${point(-16, -102)} ${point(0, -74)}` +
+    `C${point(16, -102)} ${point(52, -91)} ${point(52, -61)}` +
+    `C${point(52, -39)} ${point(16, -14)} ${point(0, 0)}`;
+}
 
 export function continueLine(screen: HTMLElement, finish: () => void) {
   const target = document.querySelector<SVGPathElement>("[data-welcome-line]");
@@ -26,22 +37,19 @@ export function continueLine(screen: HTMLElement, finish: () => void) {
     return () => window.clearTimeout(timer);
   }
 
-  // Read the exact visible segment of the paused loading animation. A slow
-  // response may arrive while the tail is retracting, or during the smile.
-  const css = getComputedStyle(stroke);
-  const offset = parseFloat(css.strokeDashoffset) / 100;
-  const opacity = Number(css.opacity);
   const original = stroke.getAttribute("d")!;
-  const length = stroke.getTotalLength();
-  const head = length * unit(1 - offset);
-  const tail = length * unit(-offset);
-  const dot = stroke.getPointAtLength(length);
-  const duration = .78 - .14 * head / length;
+  const underlineLength = stroke.getTotalLength();
+  const css = getComputedStyle(stroke);
+  const measure = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  measure.setAttribute("d", "M0 0" + heartLoop(0, 0, 1));
+  const loopLength = measure.getTotalLength();
   const initialWidth = parseFloat(css.strokeWidth);
   const endWidth = parseFloat(getComputedStyle(target).strokeWidth);
   let previous = "";
-  let total = length;
-  let stop = length;
+  let total = 0;
+  let stop = 0;
+  let heartStart = 0;
+  let heartEnd = 0;
   let width = initialWidth;
 
   // Track the welcome text as the sidebar, page entrance and viewport move.
@@ -58,11 +66,18 @@ export function continueLine(screen: HTMLElement, finish: () => void) {
     const [start, control, end] = curve.map(([x, y]) => ({
       x: a * x + c * y + e, y: b * x + d * y + f,
     }));
-    const left = Math.min(dot.x, start.x) - 75;
-    const lift = start.y + (dot.y - start.y) * .32;
-    const arc = `C${dot.x} ${dot.y + 52} ${left} ${dot.y + 32} ${left} ${dot.y - 16}` +
-      `C${left} ${lift} ${start.x - 56} ${start.y + 12} ${start.x} ${start.y}`;
-    const path = `${original}${arc}Q${control.x} ${control.y} ${end.x} ${end.y}`;
+    // Keep the entire loop above the domain, centered between the two titles.
+    const x = (170 + start.x) / 2;
+    const y = 63;
+    const size = Math.max(.54, Math.min(.94, (y - start.y - 24) / 90));
+    const left = x - 91 * size;
+    const entry = `${original}C355 97 ${x + 48} ${y + 42} ${x} ${y}`;
+    const exit = `C${x - 36 * size} ${y + 32 * size} ${left} ${y + 40 * size} ${left} ${y - 14 * size}` +
+      `C${left} ${start.y + 15} ${start.x - 66} ${start.y + 15} ${start.x} ${start.y}`;
+    const path = `${entry}${heartLoop(x, y, size)}${exit}Q${control.x} ${control.y} ${end.x} ${end.y}`;
+    measure.setAttribute("d", entry);
+    heartStart = measure.getTotalLength();
+    heartEnd = heartStart + loopLength * size;
     stroke.setAttribute("d", path);
     tip.setAttribute("d", path);
     total = stroke.getTotalLength();
@@ -74,24 +89,34 @@ export function continueLine(screen: HTMLElement, finish: () => void) {
   const welcome = target.closest<HTMLElement>(".chat-view-empty");
   const restore = () => {
     target.style.visibility = "";
-    welcome?.style.removeProperty("--ink-delay");
+    welcome?.style.removeProperty("--ink-reveal");
   };
-  for (const part of [stroke, tip]) part.style.animation = "none";
   target.style.animation = "none";
   target.style.visibility = "hidden";
   screen.dataset.linking = "true";
-  welcome?.style.setProperty("--ink-delay", `${duration * .63}s`);
 
   const draw = (t: number) => {
     if (!project()) {
       stroke.style.opacity = tip.style.opacity = "0";
       return;
     }
-    const lead = head + (total - head) * (1 - (1 - t) ** 2.25);
-    const chase = unit((t - .04) / .72);
-    const back = tail + (stop - tail) * chase * chase * (3 - 2 * chase);
+    // The nib moves continuously. Only the tail slows near the crossing,
+    // keeping the loop readable while the line heads for the welcome text.
+    const lead = total * t;
+    const cross = heartStart - 68;
+    const lift = underlineLength * .88;
+    const leave = unit((lead - heartEnd) / (total - heartEnd));
+    const back = cross * smooth(unit((lead - lift) / (heartEnd - lift))) +
+      (stop - cross) * smooth(unit((leave - .18) / .82));
+    const titleFade = smooth(unit((lead - lift) / (heartStart - lift)));
+    const reveal = smooth(unit((lead - heartStart + 30) / (heartEnd - heartStart)));
+    screen.style.setProperty("--word-alpha", String(1 - titleFade));
+    screen.style.setProperty("--ink-rose", `${100 * titleFade}%`);
+    screen.style.setProperty("--ink-iris", `${100 * smooth(unit(leave / .85))}%`);
+    screen.style.setProperty("--curtain", `${100 * (1 - reveal)}%`);
+    welcome?.style.setProperty("--ink-reveal", String(smooth(unit((leave - .63) / .37))));
     const ratio = 100 / total;
-    const alpha = opacity + (1 - opacity) * unit(t * 7);
+    const alpha = unit(t * 24);
     stroke.style.strokeDasharray = `${Math.max(0, lead - back) * ratio} 101`;
     stroke.style.strokeDashoffset = String(-back * ratio);
     stroke.style.strokeWidth = String(initialWidth + (width - initialWidth) * t);
@@ -101,7 +126,8 @@ export function continueLine(screen: HTMLElement, finish: () => void) {
   };
   draw(0);
   const playback = animate(0, 1, {
-    duration, ease: "linear", onUpdate: draw,
+    // One cubic Bézier over the full arc length, no easing restart at the heart.
+    duration: 1.02, ease: [.30, .08, .52, .96], onUpdate: draw,
     onComplete: () => { restore(); finish(); },
   });
   return () => { playback.stop(); restore(); };

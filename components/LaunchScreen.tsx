@@ -38,9 +38,9 @@ const domain = [
   [149, a], [170, "M2 9V25M2 16C2 7 16 5 16 16V25"],
 ] as const;
 
-// The underline curls back to the period in chathuman.lol. Its tip and trail
-// share the exact same path, even while the wordmark is being resized.
-const flourish = "M23 97C85 84 248 85 310 94C346 100 247 99 247 119V140";
+// The handoff starts here after the chat is ready. Nothing waits at the end
+// of the underline, even when the page takes a while to load.
+const flourish = "M23 95C85 82 248 83 310 91";
 
 function Lettering() {
   return (
@@ -48,7 +48,7 @@ function Lettering() {
       fill="none" strokeLinecap="round" strokeLinejoin="round">
       <defs>
         <linearGradient id="launch-ink" gradientUnits="userSpaceOnUse" x1="23" x2="310">
-          <stop stopColor="#a592ff" /><stop offset=".6" stopColor="#cfbdff" /><stop offset="1" stopColor="#ffc197" />
+          <stop color="#a592ff" /><stop offset=".6" color="#cfbdff" /><stop offset="1" color="#ffc197" />
         </linearGradient>
       </defs>
       <g transform="translate(18 9)" strokeWidth="6.2" stroke="#f7f6fc">
@@ -67,15 +67,10 @@ function Lettering() {
       <g transform="translate(54 116)" stroke="#c3c0cd" strokeWidth="3.2">
         {domain.map(([x,d]) => <path key={x} transform={`translate(${x} 0)`} d={d} />)}
         <circle cx="193" cy="24" r="2.45" fill="#cfbcff" stroke="none" />
-        <g stroke="#c6b8ff">
-          <path className={styles.eye} d="M201 2V25" />
-          <path className={styles.eye} d="M231 2V25" />
-          <path className={styles.upper} d="M208.5 17C208.5 6 223.5 6 223.5 17" />
-          <path className={styles.smile} d="M208.5 17C208.5 28 223.5 28 223.5 17" />
-        </g>
+        <path stroke="#c6b8ff" d="M201 2V25M208.5 17C208.5 6 223.5 6 223.5 17S208.5 28 208.5 17M231 2V25" />
       </g>
       <path data-ink="" className={styles.trail} d={flourish} pathLength="100" strokeWidth="3.2" stroke="url(#launch-ink)" />
-      <path data-nib="" className={styles.tip} d={flourish} pathLength="100" strokeWidth="6" stroke="#ffe0b9" />
+      <path data-nib="" className={styles.tip} d={flourish} pathLength="100" strokeWidth="6" stroke="#ffe0c8" />
     </svg>
   );
 }
