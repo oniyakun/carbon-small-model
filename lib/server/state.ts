@@ -1,0 +1,434 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createAdminClient } from "../supabase/admin";
+import type {
+  AnswerRecord,
+  AppState,
+  BlockRecord,
+  DeviceRow,
+  LedgerRecord,
+  NotificationRecord,
+  ProjectSummary,
+  QuestionRecord,
+} from "../types";
+import type { Mode } from "../config";
+
+type DbQuestion = {
+  id: string;
+  room_id: string;
+  device_id: string;
+  text: string;
+  mode: Mode;
+  thinking_level: number;
+  status: QuestionRecord["status"];
+  assigned_device_id: string | null;
+  deadline: string | null;
+  reward: number;
+  created_at: string;
+  assigned_at: string | null;
+  answered_at: string | null;
+  expires_at: string;
+};
+
+type DbAnswer = {
+  id: string;
+  question_id: string;
+  worker_device_id: string;
+  text: string;
+  image_url: string | null;
+  audio_url: string | null;
+  speech_text: string | null;
+  voice_effect: number;
+  duration_secs: number | null;
+  draw_ms: number | null;
+  blur: boolean;
+  is_demo: boolean;
+  super_count: number;
+  created_at: string;
+};
+
+type DbRating = {
+  answer_id: string;
+  device_id: string;
+  value: "up" | "down";
+  super_count: number;
+};
+
+type DbProject = {
+  id: string;
+  owner_device_id: string;
+  worker_device_id: string;
+  title: string;
+  status: ProjectSummary["status"];
+  unread_owner: number;
+  unread_worker: number;
+  updated_at: string;
+};
+
+async function expireStale(supabase: SupabaseClient) {
+  const now = new Date().toISOString();
+  await supabase
+    .from("questions")
+    .update({ status: "expired" })
+    .eq("status", "queued")
+    .lt("expires_at", now);
+  await supabase
+    .from("questions")
+    .update({ status: "expired" })
+    .eq("status", "assigned")
+    .lt("deadline", new Date(Date.now() - 20_000).toISOString());
+}
+
+async function claimIfAvailable(
+  supabase: SupabaseClient,
+  deviceId: string,
+  online: boolean,
+  currentQuestionId: string | null,
+  modes: Mode[],
+) {
+  if (!online || currentQuestionId) return;
+  await supabase.rpc("claim_next_question", {
+    p_device: deviceId,
+    p_modes: modes,
+  });
+}
+
+export async function buildAppState(
+  deviceInput: DeviceRow,
+  options: { claim?: boolean } = {},
+): Promise<AppState> {
+  const supabase = createAdminClient();
+  const deviceId = deviceInput.id;
+
+  await supabase
+    .from("devices")
+    .update({ last_seen: new Date().toISOString() })
+    .eq("id", deviceId);
+
+  await expireStale(supabase);
+
+  let { data: session } = await supabase
+    .from("worker_sessions")
+    .select("*")
+    .eq("device_id", deviceId)
+    .maybeSingle();
+  if (!session) {
+    const inserted = await supabase
+      .from("worker_sessions")
+      .insert({ device_id: deviceId, modes: ["normal"] })
+      .select("*")
+      .single();
+    session = inserted.data;
+  }
+
+  const workerOnline = Boolean(session?.online);
+  const workerModes = ((session?.modes as string[] | undefined) ?? ["normal"]).filter(
+    (mode): mode is Mode =>
+      ["normal", "photo", "draw", "voice"].includes(mode),
+  );
+
+  if (options.claim !== false) {
+    await claimIfAvailable(
+      supabase,
+      deviceId,
+      workerOnline,
+      (session?.current_question_id as string | null) ?? null,
+      workerModes,
+    );
+    const refreshed = await supabase
+      .from("worker_sessions")
+      .select("*")
+      .eq("device_id", deviceId)
+      .maybeSingle();
+    session = refreshed.data ?? session;
+  }
+
+  const [deviceResult, workerResult, questionsResult, notificationsResult, ledgerResult, blocksResult, mutesResult, projectsResult, onlineWorkersResult, queuedResult] =
+    await Promise.all([
+      supabase.from("devices").select("*").eq("id", deviceId).single(),
+      supabase.from("worker_sessions").select("*").eq("device_id", deviceId).maybeSingle(),
+      supabase
+        .from("questions")
+        .select("*")
+        .eq("device_id", deviceId)
+        .order("created_at", { ascending: false })
+        .limit(60),
+      supabase
+        .from("notifications")
+        .select("*")
+        .eq("device_id", deviceId)
+        .order("created_at", { ascending: false })
+        .limit(60),
+      supabase
+        .from("token_ledger")
+        .select("id,delta,reason,created_at")
+        .eq("device_id", deviceId)
+        .order("created_at", { ascending: false })
+        .limit(40),
+      supabase
+        .from("worker_blocks")
+        .select("id,blocked_device_id,scope,created_at")
+        .eq("device_id", deviceId)
+        .order("created_at", { ascending: false }),
+      supabase.from("mute_words").select("word").eq("device_id", deviceId),
+      supabase
+        .from("projects")
+        .select("*")
+        .or(`owner_device_id.eq.${deviceId},worker_device_id.eq.${deviceId}`)
+        .neq("status", "deleted")
+        .order("updated_at", { ascending: false })
+        .limit(50),
+      supabase
+        .from("worker_sessions")
+        .select("device_id")
+        .eq("online", true)
+        .gte("last_seen", new Date(Date.now() - 25_000).toISOString()),
+      supabase
+        .from("questions")
+        .select("id,device_id")
+        .eq("status", "queued")
+        .gt("expires_at", new Date().toISOString()),
+    ]);
+
+  const device = (deviceResult.data as DeviceRow | null) ?? deviceInput;
+  const currentSession = workerResult.data ?? session;
+  const dbQuestions = (questionsResult.data ?? []) as DbQuestion[];
+  const questionIds = dbQuestions.map((question) => question.id);
+
+  const currentQuestionId = currentSession?.current_question_id as string | null;
+  const allQuestionIds = [...questionIds];
+  if (currentQuestionId && !allQuestionIds.includes(currentQuestionId)) {
+    allQuestionIds.push(currentQuestionId);
+  }
+
+  const answersResult = allQuestionIds.length
+    ? await supabase.from("answers").select("*").in("question_id", allQuestionIds)
+    : { data: [] };
+  const dbAnswers = (answersResult.data ?? []) as DbAnswer[];
+  const answerIds = dbAnswers.map((answer) => answer.id);
+  const workerIds = Array.from(new Set(dbAnswers.map((answer) => answer.worker_device_id)));
+
+  const [workersResult, ratingsResult, currentQuestionResult, projectMessagesResult] =
+    await Promise.all([
+      workerIds.length
+        ? supabase
+            .from("devices")
+            .select("id,display_name,model_color,model_level")
+            .in("id", workerIds)
+        : Promise.resolve({ data: [] }),
+      answerIds.length
+        ? supabase
+            .from("ratings")
+            .select("answer_id,device_id,value,super_count")
+            .in("answer_id", answerIds)
+        : Promise.resolve({ data: [] }),
+      currentQuestionId
+        ? supabase.from("questions").select("*").eq("id", currentQuestionId).maybeSingle()
+        : Promise.resolve({ data: null }),
+      (projectsResult.data ?? []).length
+        ? supabase
+            .from("project_messages")
+            .select("project_id,status,text,answer_text,created_at")
+            .in(
+              "project_id",
+              ((projectsResult.data ?? []) as DbProject[]).map((project) => project.id),
+            )
+            .order("created_at", { ascending: false })
+        : Promise.resolve({ data: [] }),
+    ]);
+
+  const workerMap = new Map(
+    ((workersResult.data ?? []) as Array<{
+      id: string;
+      display_name: string;
+      model_color: number;
+      model_level: number;
+    }>).map((worker) => [worker.id, worker]),
+  );
+  const ratingRows = (ratingsResult.data ?? []) as DbRating[];
+  const ratingsByAnswer = new Map<string, DbRating[]>();
+  for (const rating of ratingRows) {
+    const list = ratingsByAnswer.get(rating.answer_id) ?? [];
+    list.push(rating);
+    ratingsByAnswer.set(rating.answer_id, list);
+  }
+
+  const answerByQuestion = new Map<string, AnswerRecord>();
+  for (const answer of dbAnswers) {
+    const worker = workerMap.get(answer.worker_device_id);
+    const ratings = ratingsByAnswer.get(answer.id) ?? [];
+    const mine = ratings.find((rating) => rating.device_id === deviceId);
+    answerByQuestion.set(answer.question_id, {
+      id: answer.id,
+      question_id: answer.question_id,
+      worker_device_id: answer.worker_device_id,
+      worker_name: worker?.display_name || "匿名碳基模型",
+      worker_color: worker?.model_color ?? 0,
+      worker_level: worker?.model_level ?? 0,
+      text: answer.text,
+      image_url: answer.image_url,
+      audio_url: answer.audio_url,
+      speech_text: answer.speech_text,
+      voice_effect: answer.voice_effect,
+      duration_secs: answer.duration_secs,
+      draw_ms: answer.draw_ms,
+      blur: answer.blur,
+      is_demo: answer.is_demo,
+      super_count: answer.super_count,
+      up_count: ratings.filter((rating) => rating.value === "up").length,
+      down_count: ratings.filter((rating) => rating.value === "down").length,
+      my_rating: mine?.value ?? null,
+      my_super_count: mine?.super_count ?? 0,
+      created_at: answer.created_at,
+    });
+  }
+
+  const questions: QuestionRecord[] = dbQuestions.map((question) => ({
+    id: question.id,
+    room_id: question.room_id,
+    text: question.text,
+    mode: question.mode,
+    thinking_level: question.thinking_level,
+    status: question.status,
+    created_at: question.created_at,
+    assigned_at: question.assigned_at,
+    answered_at: question.answered_at,
+    deadline: question.deadline,
+    expires_at: question.expires_at,
+    reward: question.reward,
+    assigned_device_id: question.assigned_device_id,
+    answer: answerByQuestion.get(question.id) ?? null,
+  }));
+
+  let currentQuestion: QuestionRecord | null = null;
+  const currentDb = currentQuestionResult.data as DbQuestion | null;
+  if (currentDb) {
+    const currentAnswer = answerByQuestion.get(currentDb.id) ?? null;
+    currentQuestion = {
+      id: currentDb.id,
+      room_id: currentDb.room_id,
+      text: currentDb.text,
+      mode: currentDb.mode,
+      thinking_level: currentDb.thinking_level,
+      status: currentDb.status,
+      created_at: currentDb.created_at,
+      assigned_at: currentDb.assigned_at,
+      answered_at: currentDb.answered_at,
+      deadline: currentDb.deadline,
+      expires_at: currentDb.expires_at,
+      reward: currentDb.reward,
+      assigned_device_id: currentDb.assigned_device_id,
+      answer: currentAnswer,
+    };
+  }
+
+  const dbProjects = (projectsResult.data ?? []) as DbProject[];
+  const projectMessageRows = (projectMessagesResult.data ?? []) as Array<{
+    project_id: string;
+    status: string;
+    text: string;
+    answer_text: string | null;
+    created_at: string;
+  }>;
+  const partnerIds = Array.from(
+    new Set(
+      dbProjects.map((project) =>
+        project.owner_device_id === deviceId
+          ? project.worker_device_id
+          : project.owner_device_id,
+      ),
+    ),
+  );
+  const partnersResult = partnerIds.length
+    ? await supabase
+        .from("devices")
+        .select("id,display_name,model_color")
+        .in("id", partnerIds)
+    : { data: [] };
+  const partnerMap = new Map(
+    ((partnersResult.data ?? []) as Array<{
+      id: string;
+      display_name: string;
+      model_color: number;
+    }>).map((partner) => [partner.id, partner]),
+  );
+
+  const projects: ProjectSummary[] = dbProjects.map((project) => {
+    const isOwner = project.owner_device_id === deviceId;
+    const partnerId = isOwner ? project.worker_device_id : project.owner_device_id;
+    const partner = partnerMap.get(partnerId);
+    const rows = projectMessageRows.filter((row) => row.project_id === project.id);
+    const latest = rows[0];
+    return {
+      id: project.id,
+      title: project.title,
+      role: isOwner ? "owner" : "worker",
+      partner_id: partnerId,
+      partner_name: partner?.display_name || (isOwner ? "匿名碳基模型" : "匿名用户"),
+      partner_color: partner?.model_color ?? 0,
+      unread: isOwner ? project.unread_owner : project.unread_worker,
+      pending_count: rows.filter((row) => row.status === "pending").length,
+      last_text: latest?.answer_text || latest?.text || "还没有消息",
+      updated_at: project.updated_at,
+      status: project.status,
+    };
+  });
+
+  const blockRows = (blocksResult.data ?? []) as Array<{
+    id: string;
+    blocked_device_id: string;
+    scope: BlockRecord["scope"];
+    created_at: string;
+  }>;
+  const blockedIds = blockRows.map((row) => row.blocked_device_id);
+  const blockedNames = blockedIds.length
+    ? await supabase.from("devices").select("id,display_name").in("id", blockedIds)
+    : { data: [] };
+  const blockedNameMap = new Map(
+    ((blockedNames.data ?? []) as Array<{ id: string; display_name: string }>).map(
+      (row) => [row.id, row.display_name],
+    ),
+  );
+
+  const onlineWorkers = new Set(
+    ((onlineWorkersResult.data ?? []) as Array<{ device_id: string }>).map(
+      (row) => row.device_id,
+    ),
+  ).size;
+  const queuedRows = (queuedResult.data ?? []) as Array<{ id: string; device_id: string }>;
+  const askers = new Set(queuedRows.map((row) => row.device_id)).size;
+
+  return {
+    device,
+    worker: {
+      online: Boolean(currentSession?.online),
+      modes: workerModes,
+      current_question: currentQuestion,
+    },
+    questions,
+    room_id: questions[0]?.room_id ?? null,
+    queue: {
+      waiting: queuedRows.length,
+      workers: onlineWorkers,
+      est_seconds:
+        queuedRows.length === 0
+          ? 0
+          : Math.max(12, Math.ceil((queuedRows.length * 35) / Math.max(1, onlineWorkers))),
+    },
+    projects,
+    notifications: (notificationsResult.data ?? []) as NotificationRecord[],
+    ledger: (ledgerResult.data ?? []) as LedgerRecord[],
+    blocks: blockRows.map((row) => ({
+      ...row,
+      name: blockedNameMap.get(row.blocked_device_id) || "已停止响应的用户",
+    })),
+    mutes: ((mutesResult.data ?? []) as Array<{ word: string }>).map((row) => row.word),
+    online: {
+      workers: onlineWorkers,
+      askers,
+    },
+    features: {
+      reports: true,
+      ads: Boolean(process.env.NEXT_PUBLIC_AD_IFRAME_URL),
+    },
+  };
+}
