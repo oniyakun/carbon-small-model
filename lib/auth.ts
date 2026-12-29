@@ -5,6 +5,8 @@ import type { DeviceRow } from "./types";
 
 export const SESSION_COOKIE = "csm_session";
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
+export const PUBLIC_DEVICE_COLUMNS =
+  "id,display_name,credits,mode,revealed,adult,restricted,accept_dm,link_global,model_level,model_color,stats_answered,stats_likes,stats_down,stats_perf,login_code,daily_multimodal_used,daily_multimodal_limit,daily_date,last_daily_bonus,created_at";
 
 export function createAuthToken() {
   return randomBytes(24).toString("base64url");
@@ -50,7 +52,7 @@ export async function getCurrentDevice(): Promise<DeviceRow | null> {
   const supabase = createAdminClient();
   const { data } = await supabase
     .from("devices")
-    .select("*")
+    .select(PUBLIC_DEVICE_COLUMNS)
     .eq("id", id)
     .eq("auth_token", token)
     .maybeSingle();
@@ -77,11 +79,11 @@ export async function getOrCreateDevice(): Promise<DeviceRow> {
   const { data, error } = await supabase
     .from("devices")
     .insert({ auth_token: authToken, login_code: code })
-    .select("*")
+    .select(PUBLIC_DEVICE_COLUMNS)
     .single();
   if (error || !data) throw error ?? new Error("创建访客身份失败");
 
-  const device = data as DeviceRow & { auth_token: string };
-  await setSessionCookie(device);
+  const device = data as DeviceRow;
+  await setSessionCookie({ id: device.id, auth_token: authToken });
   return device;
 }

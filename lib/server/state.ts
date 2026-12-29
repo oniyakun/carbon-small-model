@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { PUBLIC_DEVICE_COLUMNS } from "../auth";
 import { createAdminClient } from "../supabase/admin";
 import type {
   AnswerRecord,
@@ -144,7 +145,11 @@ export async function buildAppState(
 
   const [deviceResult, workerResult, questionsResult, notificationsResult, ledgerResult, blocksResult, mutesResult, projectsResult, onlineWorkersResult, queuedResult] =
     await Promise.all([
-      supabase.from("devices").select("*").eq("id", deviceId).single(),
+      supabase
+        .from("devices")
+        .select(PUBLIC_DEVICE_COLUMNS)
+        .eq("id", deviceId)
+        .single(),
       supabase.from("worker_sessions").select("*").eq("device_id", deviceId).maybeSingle(),
       supabase
         .from("questions")

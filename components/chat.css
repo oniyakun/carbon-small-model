@@ -513,6 +513,20 @@
   margin-top: 14px;
 }
 
+.share-create-row {
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+.share-create-row .ghost-btn {
+  min-height: 42px;
+}
+
+.share-create-row .share-create-btn {
+  width: auto;
+  margin-top: 0;
+}
+
 .share-result {
   display: flex;
   flex-direction: column;
@@ -535,13 +549,17 @@
   flex: none;
 }
 
-.share-link-row input {
+.share-link-row input,
+.share-link-row code {
   flex: 1;
   min-width: 0;
   border: 0;
   background: transparent;
   font-size: 12px;
   outline: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .check-row {

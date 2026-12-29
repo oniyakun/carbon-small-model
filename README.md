@@ -4,7 +4,7 @@
 
 本项目复刻并中文化了 [nisemono-ai.pages.dev](https://nisemono-ai.pages.dev/) 的核心产品体验，基于 Next.js、Vercel 与 Supabase，支持用户作为提问者或“值班模型”参与问答。
 
-线上站点：[carbon-small-model-oniyas-projects.vercel.app](https://carbon-small-model-oniyas-projects.vercel.app)
+线上站点：[carbon-small-model.vercel.app](https://carbon-small-model.vercel.app)
 
 ## 已实现功能
 
@@ -61,7 +61,10 @@ npm run dev
 
 ## 数据库
 
-在新建的 Supabase 项目中运行 `supabase/migrations/` 下的 SQL。脚本按文件名顺序执行；最新迁移 `004_remove_call_feature.sql` 会移除通话表、通话 RPC 与旧 `call` 模式。
+在新建的 Supabase 项目中运行 `supabase/migrations/` 下的 SQL。脚本按文件名顺序执行：
+
+- `004_remove_call_feature.sql` 移除通话表、通话 RPC 与旧 `call` 模式。
+- `005_lock_server_rpcs.sql` 收回匿名角色对业务表和写操作 RPC 的直接权限，只允许服务端密钥访问。
 
 也可通过迁移脚本执行：
 

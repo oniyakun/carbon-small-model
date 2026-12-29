@@ -11,6 +11,7 @@ import {
   CircleStop,
   Copy,
   Dices,
+  Download,
   ExternalLink,
   Image as ImageIcon,
   Link2,
@@ -303,6 +304,14 @@ function ShareDialog({
     }
   };
 
+  const downloadCard = () => {
+    if (!preview) return;
+    const anchor = document.createElement("a");
+    anchor.href = preview;
+    anchor.download = `碳基小模型-${question.id.slice(0, 8)}.png`;
+    anchor.click();
+  };
+
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
       if (event.target === event.currentTarget) onClose();
@@ -321,19 +330,28 @@ function ShareDialog({
           {preview ? <img src={preview} alt="分享卡片预览" /> : <div className="skeleton" />}
         </div>
         {!shareUrl ? (
-          <button
-            className="pill-btn share-create-btn"
-            disabled={!preview || creating}
-            onClick={() => void create()}
-          >
-            {creating ? <Loader2 size={17} className="spin" /> : <Share2 size={17} />}
-            {creating ? "正在生成公开卡片…" : "生成分享链接"}
-          </button>
+          <div className="row wrap share-create-row">
+            <button
+              className="ghost-btn"
+              disabled={!preview}
+              onClick={downloadCard}
+            >
+              <Download size={16} /> 下载图片
+            </button>
+            <button
+              className="pill-btn share-create-btn"
+              disabled={!preview || creating}
+              onClick={() => void create()}
+            >
+              {creating ? <Loader2 size={17} className="spin" /> : <Share2 size={17} />}
+              {creating ? "正在生成公开卡片…" : "生成公开分享页"}
+            </button>
+          </div>
         ) : (
           <div className="share-result">
             <div className="share-link-row">
               <Link2 size={17} />
-              <input readOnly value={shareUrl} aria-label="分享链接" />
+              <code>{shareUrl}</code>
               <button className="ghost-btn small" onClick={() => void copyLink()}>
                 {copied ? <Check size={14} /> : <Copy size={14} />}
                 {copied ? "已复制" : "复制"}
@@ -342,6 +360,16 @@ function ShareDialog({
             <div className="row wrap">
               <a className="pill-btn small" href={shareUrl} target="_blank" rel="noreferrer">
                 <ExternalLink size={14} /> 打开分享页
+              </a>
+              <a
+                className="ghost-btn small"
+                href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(
+                  `我问了碳基小模型：“${truncate(question.text, 70)}”`,
+                )}&url=${encodeURIComponent(shareUrl)}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Share2 size={14} /> 分享到 X
               </a>
               <button
                 className="ghost-btn small"
