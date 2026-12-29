@@ -157,6 +157,11 @@ async function handleAsk(
   const level = Math.max(1, Math.min(5, Number(payload.level) || 3));
   const newRoom = Boolean(payload.newRoom);
   const roomId = typeof payload.roomId === "string" && payload.roomId ? payload.roomId : null;
+  if (roomId && !newRoom) {
+    const { data: room } = await supabase.from("rooms").select("id")
+      .eq("id", roomId).eq("device_id", device.id).maybeSingle().throwOnError();
+    if (!room) throw new ActionError("找不到这段对话，请新建对话后再试。", 404);
+  }
   const context = Array.isArray(payload.context)
     ? payload.context.filter((id): id is string => typeof id === "string").slice(-3)
     : [];
@@ -178,11 +183,45 @@ async function handleAsk(
   });
 
   after(() => broadcastRefresh([device.id], true));
+  if (!newRoom && roomId === created.room_id) {
+    after(() => notifyFollowUp(supabase, device.id, roomId, created.question_id));
+  }
   return {
     questionId: created.question_id,
     roomId: created.room_id,
     credits: created.new_credits,
   };
+}
+
+// Resolve the previous turn from the stored timeline. Never take a recipient,
+// answer ID or user-supplied context from the request as permission to notify.
+async function notifyFollowUp(db: SupabaseClient, owner: string, roomId: string, questionId: string) {
+  const { data: question } = await db.from("questions").select("created_at")
+    .eq("id", questionId).eq("device_id", owner).eq("room_id", roomId).maybeSingle().throwOnError();
+  if (!question) return;
+  const { data: previous } = await db.from("questions").select("id")
+    .eq("device_id", owner).eq("room_id", roomId).lt("created_at", question.created_at)
+    .order("created_at", { ascending: false }).order("id", { ascending: false })
+    .limit(1).maybeSingle().throwOnError();
+  if (!previous) return;
+  const { data: answer } = await db.from("answers").select("id,worker_device_id")
+    .eq("question_id", previous.id).eq("is_demo", false).lte("created_at", question.created_at)
+    .maybeSingle().throwOnError();
+  const recipient = answer?.worker_device_id;
+  if (!recipient || recipient === owner) return;
+  const { data: blocked } = await db.from("worker_blocks").select("id")
+    .or(`and(device_id.eq.${owner},blocked_device_id.eq.${recipient}),and(device_id.eq.${recipient},blocked_device_id.eq.${owner})`)
+    .limit(1).maybeSingle().throwOnError();
+  if (blocked) return;
+  await db.from("notifications").upsert({
+    id: questionId,
+    device_id: recipient,
+    kind: "follow_up",
+    title: "你的回答有后续啦",
+    body: "对方接着说了一句，去看看吧。",
+    data: { answerId: answer.id, questionId },
+  }, { onConflict: "id", ignoreDuplicates: true }).throwOnError();
+  await broadcastRefresh([recipient]);
 }
 
 async function handleToggleWorker(

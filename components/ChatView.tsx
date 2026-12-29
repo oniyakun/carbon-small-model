@@ -91,18 +91,23 @@ function getErrorMessage(error: unknown) {
 
 const swallowHandledError = () => undefined;
 
-function CarbonSignal({ assigned }: { assigned: boolean }) {
-  return (
-    <svg
-      className={cn("carbon-signal", assigned && "is-assigned")}
-      viewBox="0 0 76 30"
-      aria-hidden="true"
-    >
-      <path className="signal-track" d="M2 15 H12 L17 11 L22 19 L28 5 L35 25 L41 10 L47 18 L53 13 L58 15 H74" />
-      <path className="signal-wave" d="M2 15 H12 L17 11 L22 19 L28 5 L35 25 L41 10 L47 18 L53 13 L58 15 H74" />
-    </svg>
-  );
-}
+const QUEUE_THOUGHTS = [
+  "正在思考中",
+  "超级思考中",
+  "正在翻找脑内小纸条",
+  "给脑细胞开个小会",
+  "正在给灵感热身",
+  "脑回路绕了个小弯",
+  "正在召唤聪明脑袋",
+  "让我再琢磨一下",
+];
+
+const REPLY_ACTIVITY: Record<Mode, string> = {
+  normal: "正在思考中",
+  draw: "正在构思画面",
+  photo: "正在准备照片",
+  voice: "正在酝酿语气",
+};
 
 function WaitState({
   question,
@@ -114,10 +119,31 @@ function WaitState({
   onGoWorker: () => void;
 }) {
   const assigned = question.status === "assigned";
+  const reduce = useReducedMotion();
+  const [index, setIndex] = useState(() => Math.floor(Math.random() * QUEUE_THOUGHTS.length));
+
+  useEffect(() => {
+    if (assigned || reduce) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      const step = 1 + Math.floor(Math.random() * (QUEUE_THOUGHTS.length - 1));
+      setIndex((current) => (current + step) % QUEUE_THOUGHTS.length);
+    }, 4600);
+    return () => window.clearInterval(timer);
+  }, [assigned, reduce]);
+
+  const message = assigned ? REPLY_ACTIVITY[question.mode] : QUEUE_THOUGHTS[index];
   return (
-    <div className="chat-wait-card" role="status">
-      <CarbonSignal assigned={assigned} />
-      {assigned ? "有人接下了你的问题，正在回答…" : hasWorkers ? "正在找人接题…" : "问题已排队，等一位碳基小模型上线…"}
+    <div className="chat-wait-card">
+      <span className="sr-only" role="status">
+        {assigned ? "已有碳基小模型接题，正在回答" : "排队中，等待碳基小模型接题"}
+      </span>
+      <span className="thought-line" aria-hidden>
+        <i className="thought-dot" />
+        <motion.span key={message} initial={reduce ? false : { y: 3, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }} className="thought-label">{message}…</motion.span>
+      </span>
+      {!assigned && <span className="queue-note" aria-hidden>排队中</span>}
       {!assigned && !hasWorkers && <button onClick={onGoWorker}>换我答题</button>}
     </div>
   );
@@ -449,7 +475,7 @@ export function ChatView({
     new Set(visibleQuestions.filter((q) => q.answer).map((q) => q.id)));
   const modeConfig = MODES[mode];
   const ModeIcon = MODE_ICONS[mode];
-  const hasWorkers = state.online.workers > 0;
+  const hasWorkers = state.online.workers > Number(state.worker.online);
   const hasTurns = visibleQuestions.length > 0;
 
   useLayoutEffect(() => {
@@ -612,7 +638,7 @@ export function ChatView({
         )}
         {failed && (
           <button className="failed-draft" type="button" onClick={session.recover}>
-            <RotateCcw size={14} /> <span className="truncate">恢复未发送的草稿「{failed.text}」</span>
+            <RotateCcw size={14} /> <span className="truncate">恢复{MODES[failed.mode].shortLabel}草稿「{failed.text}」</span>
           </button>
         )}
         <motion.div className="composer-box" layout={reduce ? false : "position"}
@@ -635,7 +661,7 @@ export function ChatView({
           <div className="composer-tools">
             <button className={cn("mode-picker-btn", mode !== "normal" && "labeled")} ref={modeButton}
               onClick={() => setPanel(panel === "mode" ? null : "mode")}
-              aria-label="选择输出模式" aria-expanded={panel === "mode"} title="选择回答方式">
+              aria-label="选择输出模式" aria-expanded={panel === "mode"} title="选择本次回答方式">
               {mode === "normal" ? (
                 <motion.span animate={{ rotate: panel === "mode" ? 45 : 0 }} transition={SPRING.snappy}>
                   <Plus size={20} />
@@ -679,12 +705,12 @@ export function ChatView({
         )}
       </div>
       <p className="composer-disclaimer">
-        {hasTurns ? "每轮可能由不同的人回答，请保护个人隐私。" : PRODUCT_TAGLINE}
+        {hasTurns ? "碳基小模型也可能犯错误，请仔细检查回答" : PRODUCT_TAGLINE}
       </p>
 
       {panel === "mode" && (
         <AnchoredPanel anchor={modeButton} label="回答方式" close={closePanel}>
-          <div className="chat-panel-head">回答方式</div>
+          <div className="chat-panel-head">本次回答方式 · 发完自动切回文字</div>
           {MODE_ORDER.map((item) => {
             const config = MODES[item];
             const Icon = MODE_ICONS[item];

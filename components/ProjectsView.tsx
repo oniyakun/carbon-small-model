@@ -11,11 +11,13 @@ import { Choice } from "./Motion";
 import { Modal } from "./Ui";
 import { ConfirmDialog, EmptyState, Loading, PageIntro, usePageAction, type PageProps } from "./SecondaryUi";
 
+type UnsentRequest = { text: string; mode: Mode };
+
 type DraftStore = {
   drafts: Record<string, string>;
   setDrafts: Dispatch<SetStateAction<Record<string, string>>>;
-  unsent: Record<string, string>;
-  setUnsent: Dispatch<SetStateAction<Record<string, string>>>;
+  unsent: Record<string, UnsentRequest | undefined>;
+  setUnsent: Dispatch<SetStateAction<Record<string, UnsentRequest | undefined>>>;
   modes: Record<string, Mode>;
   setModes: Dispatch<SetStateAction<Record<string, Mode>>>;
 };
@@ -24,7 +26,7 @@ type DraftStore = {
 // while changing roles and clear them when switching identities.
 export function useProjectDrafts() {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [unsent, setUnsent] = useState<Record<string, string>>({});
+  const [unsent, setUnsent] = useState<Record<string, UnsentRequest | undefined>>({});
   const [modes, setModes] = useState<Record<string, Mode>>({});
   return { drafts, setDrafts, unsent, setUnsent, modes, setModes };
 }
@@ -112,6 +114,7 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
   const messages = (detail?.messages ?? []).filter((message) => message.thread_id === threadId);
   const draft = threadId ? drafts[threadId] ?? "" : "";
   const draftMode = threadId ? modes[threadId] ?? "normal" : "normal";
+  const failed = threadId ? unsent[threadId] : undefined;
   const used = state.device.daily_date === new Date().toISOString().slice(0, 10) ? state.device.daily_multimodal_used : 0;
   const quota = state.device.daily_multimodal_limit;
   const messageVersion = messages.map((message) => message.id + message.status).join(",");
@@ -167,8 +170,9 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
     if (busy || !draft.trim() || !threadId || !active) return;
     nearEnd.current = true;
     setDrafts((current) => ({ ...current, [threadId]: "" }));
+    setModes((current) => ({ ...current, [threadId]: "normal" }));
     const result = await change("project_send", { threadId, text: draft.trim(), mode: draftMode });
-    if (!result) setUnsent((current) => ({ ...current, [threadId]: draft }));
+    if (!result) setUnsent((current) => ({ ...current, [threadId]: { text: draft, mode: draftMode } }));
   }
 
   async function createThread() {
@@ -345,10 +349,11 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
 
       {isOwner && active && threadId ? (
         <div className="sec-project-composer">
-          {unsent[threadId] && <button type="button" className="failed-draft" onClick={() => {
-            setDrafts((current) => ({ ...current, [threadId]: unsent[threadId] }));
-            setUnsent((current) => ({ ...current, [threadId]: draft }));
-          }}>恢复未发送的草稿</button>}
+          {failed && <button type="button" className="failed-draft" disabled={!!busy} onClick={() => {
+            setDrafts((current) => ({ ...current, [threadId]: failed.text }));
+            setModes((current) => ({ ...current, [threadId]: failed.mode }));
+            setUnsent((current) => ({ ...current, [threadId]: draft ? { text: draft, mode: draftMode } : undefined }));
+          }}>恢复未发送的{MODES[failed.mode].shortLabel}草稿</button>}
           <div className="sec-mode-pills" role="group" aria-label="项目回复模式">
             {MODE_ORDER.map((mode) => <Choice group="项目回复模式" key={mode} type="button" aria-pressed={draftMode === mode}
               disabled={!!busy || (mode !== "normal" && state.device.restricted)}
@@ -374,7 +379,7 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
             </button>
           </div>
           <div className="sec-composer-foot">
-            <span>{draftMode !== "normal" && `今日额度已用 ${used}/${quota}`}</span>
+            <span>{draftMode !== "normal" && `仅本次 · 今日额度已用 ${used}/${quota}`}</span>
             <span>{draft.length}/200</span>
           </div>
         </div>

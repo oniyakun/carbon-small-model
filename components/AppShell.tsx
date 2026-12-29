@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { ChatView } from "./ChatView";
 import { useActions } from "./useActions";
+import { useLiveCounts } from "./useLiveCounts";
 import { useChatSession } from "./useChatSession";
 import { useProjectDrafts } from "./ProjectsView";
 import { WorkerView } from "./WorkerView";
@@ -28,7 +29,7 @@ import { PRICES, PRODUCT_NAME } from "@/lib/config";
 import { deviceTopic, QUEUE_TOPIC } from "@/lib/realtime-topics";
 import { refreshInterval } from "@/lib/refresh-policy";
 import { getBrowserSupabase } from "@/lib/supabase/browser";
-import type { AppState, ViewName } from "@/lib/types";
+import type { AppState, FollowUp, ViewName } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import "./shell.css";
 
@@ -110,6 +111,7 @@ export function AppShell() {
   const initialLoadedRef = useRef(false);
   const refreshFlightRef = useRef<Promise<void> | null>(null);
   const [notificationTarget, setNotificationTarget] = useState<string | null>(null);
+  const [followUpTarget, setFollowUpTarget] = useState<FollowUp | null>(null);
   const refreshPendingRef = useRef<Promise<void> | null>(null);
   const [pageVisible, setPageVisible] = useState(true);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
@@ -135,6 +137,7 @@ export function AppShell() {
       setModes({});
       setProjectTarget(null);
       setNotificationTarget(null);
+      setFollowUpTarget(null);
       setInitialName("");
     }
     stateRef.current = next;
@@ -213,7 +216,9 @@ export function AppShell() {
     };
   }, [refresh]);
 
-  const { state, act, pending } = useActions({ snapshot, setSnapshot, notify, refresh, revisionRef, writesRef });
+  const { state: local, act, pending } = useActions({ snapshot, setSnapshot, notify, refresh, revisionRef, writesRef });
+  const online = useLiveCounts(snapshot, local, pageVisible);
+  const state = local && online ? { ...local, online } : local;
   const deviceId = state?.device.id;
   const workerOnline = Boolean(state?.worker.online);
   const workerAvailable = workerOnline && !state?.worker.current_question;
@@ -345,6 +350,7 @@ export function AppShell() {
 
   const go = useCallback((next: ViewName) => {
     setProjectTarget(null);
+    setFollowUpTarget(null);
     setRole((role) => viewRole(next, role));
     setView(next);
     setDrawerOpen(false);
@@ -560,7 +566,9 @@ export function AppShell() {
           view === "tokens") && (
           <div className="view-scroll" key={state.device.id}>
             {view === "history" && (
-              <MyAnswersView key={state.device.id} deviceId={state.device.id} answered={state.device.stats_answered} />
+              <MyAnswersView key={followUpTarget?.notificationId ?? state.device.id}
+                deviceId={state.device.id} answered={state.device.stats_answered} notifications={state.notifications}
+                initialTarget={followUpTarget} act={act} />
             )}
             {(view === "projects" || view === "commissions") && (
               <ProjectsView
@@ -576,7 +584,11 @@ export function AppShell() {
             )}
             {view === "ranking" && <RankingView state={state} act={act} />}
             {view === "notifications" && (
-              <NotificationsView initialId={notificationTarget} state={state} act={act} notify={notify} />
+              <NotificationsView initialId={notificationTarget} state={state} act={act} notify={notify}
+                onFollowUp={(target) => {
+                  go("history");
+                  setFollowUpTarget(target);
+                }} />
             )}
             {view === "search" && (
               <SearchView

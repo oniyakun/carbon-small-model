@@ -1,5 +1,8 @@
+import { createHmac } from "node:crypto";
+import { after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { PUBLIC_DEVICE_COLUMNS } from "../auth";
+import { broadcastRefresh } from "../realtime";
 import { createAdminClient } from "../supabase/admin";
 import type {
   AnswerRecord,
@@ -157,10 +160,12 @@ async function claimIfAvailable(
   modes: Mode[],
 ) {
   if (!online || currentQuestionId) return;
-  await supabase.rpc("claim_next_question", {
+  const { data } = await supabase.rpc("claim_next_question", {
     p_device: deviceId,
     p_modes: modes,
   });
+  const asker = data?.[0]?.device_id;
+  if (asker) after(() => broadcastRefresh([asker]));
 }
 
 export async function buildAppState(
@@ -263,8 +268,8 @@ export async function buildAppState(
         .gte("devices.last_seen", new Date(Date.now() - 75_000).toISOString()),
       supabase
         .from("questions")
-        .select("id,device_id")
-        .eq("status", "queued")
+        .select("device_id,status")
+        .in("status", ["queued", "assigned"])
         .gt("expires_at", new Date().toISOString()),
     ]);
 
@@ -491,11 +496,16 @@ export async function buildAppState(
       (row) => row.device_id,
     ),
   ).size;
-  const queuedRows = (queuedResult.data ?? []) as Array<{ id: string; device_id: string }>;
-  const askers = new Set(queuedRows.map((row) => row.device_id)).size;
+  const waiting = queuedResult.data ?? [];
+  const queuedRows = waiting.filter((row) => row.status === "queued");
+  const askers = new Set(waiting.map((row) => row.device_id)).size;
 
   return {
     device,
+    // Tabs sharing an identity share a Presence key, without exposing the
+    // database ID or any session credentials to other channel subscribers.
+    presenceKey: createHmac("sha256", process.env.SUPABASE_SECRET_KEY!)
+      .update("presence:v1:" + deviceId).digest("base64url"),
     worker: {
       online: Boolean(currentSession?.online),
       modes: workerModes,

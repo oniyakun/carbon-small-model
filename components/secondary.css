@@ -140,6 +140,38 @@
 .sec-unread { color: var(--blue); font-size: 12px; font-style: normal; }
 .sec-page .sec-more { display: flex; margin: 18px auto; }
 .sec-back { color: var(--mute); min-height: 36px; margin-bottom: 18px; }
+.sec-reply-actions .view-follow-up, .follow-up-flag, .follow-up-jump { color: var(--iris); }
+.follow-up-flag { margin-right: 9px; }
+.follow-up-jump {
+  position: sticky;
+  top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  z-index: 1;
+  margin: 0 auto 8px;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  background: var(--pop);
+  padding: 8px 14px;
+  font-size: 13px;
+  border-radius: 99px;
+}
+.answer-follow-up {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--mute);
+}
+.answer-follow-up[data-target="true"] { color: var(--iris); }
+.answer-follow-up::before, .answer-follow-up::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--line);
+}
 
 /* Projects */
 .view-page.sec-project-detail {

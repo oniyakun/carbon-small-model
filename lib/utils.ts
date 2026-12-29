@@ -1,4 +1,12 @@
 import { MODEL_COLORS, MODES, type Mode } from "./config";
+import type { FollowUp, NotificationRecord } from "./types";
+
+export function getFollowUp(item: NotificationRecord): FollowUp | null {
+  if (item.kind !== "follow_up") return null;
+  const { answerId, questionId } = item.data ?? {};
+  if (typeof answerId !== "string" || typeof questionId !== "string") return null;
+  return { answerId, questionId, notificationId: item.id, unread: !item.read_at };
+}
 
 export function cn(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");

@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, MessageCircle } from "lucide-react";
 import { MODES } from "@/lib/config";
-import type { MyAnswerSummary, QuestionRecord } from "@/lib/types";
-import { formatDate } from "@/lib/utils";
+import type { FollowUp, MyAnswerSummary, NotificationRecord, QuestionRecord } from "@/lib/types";
+import { formatDate, getFollowUp } from "@/lib/utils";
 import { AnswerImage } from "./AnswerTools";
-import { EmptyState, Loading, PageIntro, SearchBox } from "./SecondaryUi";
+import { EmptyState, Loading, PageIntro, SearchBox, type Act } from "./SecondaryUi";
 import "./secondary.css";
 
 interface AnswerPage {
@@ -24,8 +24,11 @@ async function readAction<T>(action: string, payload: Record<string, unknown>, s
   return result.data as T;
 }
 
-function Conversation({ selected, deviceId, onBack }: {
-  selected: MyAnswerSummary;
+type Selection = Pick<FollowUp, "answerId" | "questionId"> & Partial<Pick<FollowUp, "notificationId" | "unread">>;
+
+function Conversation({ selected, deviceId, onBack, act }: {
+  selected: Selection;
+  act: Act;
   deviceId: string;
   onBack: () => void;
 }) {
@@ -34,20 +37,26 @@ function Conversation({ selected, deviceId, onBack }: {
   const [retry, setRetry] = useState(0);
   const focus = useRef<HTMLElement>(null);
   const back = useRef<HTMLButtonElement>(null);
+  const opened = useRef(false);
 
   useEffect(() => {
     back.current?.focus({ preventScroll: true });
     back.current?.closest(".view-scroll")?.scrollTo({ top: 0 });
     const controller = new AbortController();
-    void readAction<QuestionRecord[]>("my_answer_conversation", { answerId: selected.answer_id }, controller.signal)
+    void readAction<QuestionRecord[]>("my_answer_conversation", { answerId: selected.answerId }, controller.signal)
       .then((data) => { if (!controller.signal.aborted) setTurns(data); })
       .catch((reason) => { if (!controller.signal.aborted) setError(reason.message || "读取失败"); });
     return () => controller.abort();
   }, [selected, retry]);
 
   useEffect(() => {
-    if (turns) focus.current?.scrollIntoView({ block: "nearest" });
-  }, [turns]);
+    if (!turns || !focus.current || opened.current) return;
+    opened.current = true;
+    focus.current.scrollIntoView({ block: selected.notificationId ? "center" : "nearest" });
+    if (selected.notificationId && selected.unread) {
+      void act("notif_read", { id: selected.notificationId }).catch(() => undefined);
+    }
+  }, [turns, selected, act]);
 
   return (
     <>
@@ -59,11 +68,18 @@ function Conversation({ selected, deviceId, onBack }: {
         onClick={() => { setError(""); setRetry((n) => n + 1); }}>重试</button></p>
         : !turns ? <Loading>正在读取对话…</Loading>
         : <div className="message-list my-conversation">
-          {turns.map((turn) => {
+          {turns.map((turn, index) => {
             const answer = turn.answer;
             const mine = answer?.worker_device_id === deviceId;
+            const target = turn.id === selected.questionId;
+            const previous = turns[index - 1]?.answer;
+            const followsMine = previous?.worker_device_id === deviceId &&
+              Date.parse(previous.created_at) <= Date.parse(turn.created_at);
             return (
-              <article key={turn.id} ref={turn.id === selected.question_id ? focus : null} className="chat-turn">
+              <article key={turn.id} ref={target ? focus : null} className="chat-turn">
+                {followsMine && (
+                  <div className="answer-follow-up" data-target={target}>对方的后续</div>
+                )}
                 <div className="message-user">
                   <div className="user-bubble">{turn.text}</div>
                   <div className="mode-chip">
@@ -91,10 +107,16 @@ function Conversation({ selected, deviceId, onBack }: {
   );
 }
 
-export function MyAnswersView({ deviceId, answered }: { deviceId: string; answered: number }) {
+export function MyAnswersView({ deviceId, answered, initialTarget, notifications, act }: {
+  deviceId: string;
+  answered: number;
+  initialTarget: FollowUp | null;
+  notifications: NotificationRecord[];
+  act: Act;
+}) {
   const [items, setItems] = useState<MyAnswerSummary[]>([]);
   const [next, setNext] = useState<number | null>(null);
-  const [selected, setSelected] = useState<MyAnswerSummary | null>(null);
+  const [selected, setSelected] = useState<Selection | null>(initialTarget);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -126,6 +148,12 @@ export function MyAnswersView({ deviceId, answered }: { deviceId: string; answer
     lastSelected.current = null;
   }, [selected]);
 
+  const followUps = new Map<string, FollowUp>();
+  for (const item of notifications) {
+    const follow = getFollowUp(item);
+    if (follow && !followUps.has(follow.answerId)) followUps.set(follow.answerId, follow);
+  }
+  const current = selected && followUps.get(selected.answerId);
   const needle = query.trim().toLowerCase();
   const filtered = items.filter((item) =>
     `${item.question_text} ${item.answer_text}`.toLowerCase().includes(needle));
@@ -140,13 +168,16 @@ export function MyAnswersView({ deviceId, answered }: { deviceId: string; answer
             <button type="button" key={item.answer_id} className="my-answer-entry" onClick={(event) => {
               lastSelected.current = event.currentTarget;
               scrollTop.current = event.currentTarget.closest(".view-scroll")?.scrollTop ?? 0;
-              setSelected(item);
+              setSelected(followUps.get(item.answer_id) ?? { answerId: item.answer_id, questionId: item.question_id });
             }}>
               <span>
                 <strong>{item.question_text}</strong>
                 <small>{item.answer_text || `[${MODES[item.mode].shortLabel}回答]`}</small>
               </span>
-              <time dateTime={item.created_at}>{formatDate(item.created_at)}</time>
+              <time dateTime={item.created_at}>
+                {followUps.get(item.answer_id)?.unread && <span className="follow-up-flag">有后续</span>}
+                {formatDate(item.created_at)}
+              </time>
               <ChevronRight size={17} aria-hidden />
             </button>
           ))}
@@ -162,7 +193,13 @@ export function MyAnswersView({ deviceId, answered }: { deviceId: string; answer
           </button>}
         </>}
       </div>
-      {selected && <Conversation selected={selected} deviceId={deviceId} onBack={() => setSelected(null)} />}
+      {current?.unread && current.notificationId !== selected?.notificationId && (
+        <button type="button" className="follow-up-jump" onClick={() => setSelected(current)}>
+          有新后续，点击查看 <ChevronRight size={14} />
+        </button>
+      )}
+      {selected && <Conversation key={selected.questionId} selected={selected} deviceId={deviceId}
+        act={act} onBack={() => setSelected(null)} />}
     </section>
   );
 }

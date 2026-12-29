@@ -5,8 +5,8 @@ import {
   Bell, Check, ChevronRight, FolderOpen, MessageCircle, RefreshCw, Search, Shield, Star, Trophy,
 } from "lucide-react";
 import { EVOLUTION_TITLES as titles, MODEL_COLORS, MODE_ORDER, MODES, PRICES } from "@/lib/config";
-import type { AppState, ViewName } from "@/lib/types";
-import { ago, formatDate, formatNumber } from "@/lib/utils";
+import type { AppState, FollowUp, ViewName } from "@/lib/types";
+import { ago, formatDate, formatNumber, getFollowUp } from "@/lib/utils";
 import { ConfirmDialog, EmptyState, Loading, PageIntro, SearchBox, usePageAction, type PageProps } from "./SecondaryUi";
 import { Choice } from "./Motion";
 import "./secondary.css";
@@ -240,7 +240,10 @@ export function TokenView({ state, act, notify }: PageProps) {
   );
 }
 
-export function NotificationsView({ state, act, notify, initialId }: PageProps & { initialId?: string | null }) {
+export function NotificationsView({ state, act, notify, initialId, onFollowUp }: PageProps & {
+  initialId?: string | null;
+  onFollowUp: (item: FollowUp) => void;
+}) {
   const { busy, run } = usePageAction({ act, notify });
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [appeal, setAppeal] = useState<{ id: string; reportId: string } | null>(null);
@@ -278,10 +281,11 @@ export function NotificationsView({ state, act, notify, initialId }: PageProps &
       {!list.length && <EmptyState icon={<Bell size={24} />}
         title={unreadOnly ? "没有未读通知" : "暂时没有通知"} text="收到新回答、项目消息或赞时，会在这里提醒你。" />}
       {list.map((item) => {
+        const followUp = getFollowUp(item);
         const reportId = item.data?.reportId;
         const reported = ["answer_reported", "question_reported"].includes(item.kind);
         const Icon = reported ? Shield : item.kind.includes("super") ? Star :
-          item.kind.startsWith("project_") ? FolderOpen : item.kind === "answer" ? MessageCircle : Bell;
+          item.kind.startsWith("project_") ? FolderOpen : item.kind === "answer" || followUp ? MessageCircle : Bell;
         return (
           <article key={item.id} className="sec-notification" tabIndex={-1}
             ref={item.id === initialId ? target : null}>
@@ -293,6 +297,8 @@ export function NotificationsView({ state, act, notify, initialId }: PageProps &
               </header>
               <p>{item.body}</p>
               <div className="sec-reply-actions">
+                {followUp && <button type="button" className="view-follow-up"
+                  onClick={() => onFollowUp(followUp)}>查看后续 <ChevronRight size={14} /></button>}
                 {!item.read_at && <button type="button" disabled={!!busy}
                   onClick={() => void act("notif_read", { id: item.id }).catch(() => undefined)}>标为已读</button>}
                 {reported && typeof reportId === "string" && (submitted.has(reportId)

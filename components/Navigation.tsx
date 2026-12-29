@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { EVOLUTION_TITLES, NAV_LABELS, PRODUCT_NAME } from "@/lib/config";
 import type { AppState, ViewName } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { cn, formatNumber } from "@/lib/utils";
 import { Choice, Selection } from "./Motion";
 
 export type Role = "ask" | "ans";
@@ -28,6 +28,27 @@ const menu = {
 interface RoleProps {
   role: Role;
   go: (view: ViewName) => void;
+}
+
+function LiveCounts({ workers, askers }: AppState["online"]) {
+  const reduce = useReducedMotion();
+  return (
+    <dl className="live-counts" aria-label="实时人数">
+      {([
+        ["在线碳基小模型", workers, "workers"],
+        ["等待回答的人类", askers, "askers"],
+      ] as const).map(([label, count, kind]) => (
+        <div className={cn("live-count", kind, count > 0 && "occupied")} key={kind}>
+          <dt><i aria-hidden />{label}</dt>
+          <dd>
+            <motion.span key={count} initial={reduce ? false : { opacity: .4, y: 3 }}
+              animate={{ opacity: 1, y: 0 }}>{formatNumber(count)}</motion.span>
+            位
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 export function RoleSwitch({ role, go, compact = false }: RoleProps & { compact?: boolean }) {
@@ -63,6 +84,7 @@ export function Navigation({ role, go, view, state, roomId, openChat, openProjec
   }, [state.questions]);
   const jobs = state.projects.filter((p) => p.role === "worker" && p.pending_count && p.status === "active");
   const tasks = jobs.reduce((total, p) => total + p.pending_count, 0);
+  const updates = state.notifications.filter((item) => item.kind === "follow_up" && !item.read_at).length;
 
   return (
     <aside className="drawer" aria-label="主导航">
@@ -89,6 +111,9 @@ export function Navigation({ role, go, view, state, roomId, openChat, openProjec
                 <Icon size={18} />
                 {label}
                 {target === "ans" && state.worker.online && <span className="nav-online">上班中</span>}
+                {target === "history" && updates > 0 && (
+                  <span className="nav-count" aria-label={`${updates} 条新后续`}>有后续 · {updates}</span>
+                )}
                 {target === "commissions" && tasks > 0 && <span className="nav-count">{tasks}</span>}
               </button>
             );
@@ -122,6 +147,7 @@ export function Navigation({ role, go, view, state, roomId, openChat, openProjec
           </details>
         )}
       </motion.div>
+      <LiveCounts {...state.online} />
       <footer className="drawer-footer">
         <button className={cn("drawer-user", view === "settings" && "active")} onClick={() => go("settings")} aria-label="设置" title="设置">
           <span className="drawer-identity">

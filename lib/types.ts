@@ -136,6 +136,13 @@ export interface NotificationRecord {
   created_at: string;
 }
 
+export interface FollowUp {
+  answerId: string;
+  questionId: string;
+  notificationId: string;
+  unread: boolean;
+}
+
 export interface LedgerRecord {
   id: string;
   delta: number;
@@ -153,6 +160,7 @@ export interface BlockRecord {
 
 export interface AppState {
   device: DeviceRow;
+  presenceKey: string;
   worker: {
     online: boolean;
     modes: Mode[];

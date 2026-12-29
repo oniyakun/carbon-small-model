@@ -89,12 +89,39 @@
 .chat-retry-row { margin-top: -10px; color: var(--ink); }
 .chat-wait-card button { color: var(--ink); padding: 4px 8px; border-radius: 9px; }
 .chat-wait-card button:hover { background: var(--hov); }
-.carbon-signal { width: 54px; height: 24px; fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.signal-track { stroke: #ffffff30; stroke-width: 1.7; }
-.signal-wave { stroke: var(--mute); stroke-width: 2; stroke-dasharray: 26 108; animation: carbon-pulse 2.6s ease-in-out infinite; }
-.is-assigned .signal-wave { stroke: var(--green); animation-duration: 1.8s; }
-@keyframes carbon-pulse { from { stroke-dashoffset: 26; } to { stroke-dashoffset: -108; } }
-@media (prefers-reduced-motion: reduce) { .signal-wave { stroke-dasharray: none; } }
+.chat-wait-card { min-height: 32px; column-gap: 11px; }
+.thought-line { display: inline-flex; align-items: center; gap: 10px; }
+.thought-dot {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ink);
+  animation: thought-breathe 1.65s ease-in-out infinite;
+}
+.thought-label { color: var(--mute); font-size: 14px; font-weight: 500; }
+.queue-note { color: var(--faint); font-size: 12px; }
+.chat-wait-card button { font-size: 13px; }
+@supports (background-clip: text) {
+  @media (prefers-reduced-motion: no-preference) {
+    .thought-label {
+      background-image: linear-gradient(105deg, #a0a0a6 38%, #f4f4f7 50%, #a0a0a6 62%);
+      background-size: 260% 100%;
+      background-clip: text;
+      color: transparent;
+      animation: thought-light 2.25s linear infinite;
+    }
+  }
+}
+@keyframes thought-breathe {
+  0%, 100% { transform: scale(.74); opacity: .62; }
+  50% { transform: scale(1.08); opacity: 1; }
+}
+@keyframes thought-light {
+  from { background-position: 100% center; }
+  to { background-position: 0% center; }
+}
+@media (forced-colors: active) { .thought-label { color: CanvasText; } }
 
 .composer-wrap { flex: none; position: relative; padding-top: 10px; }
 .chat-view-empty .composer-wrap { margin-block: auto; padding-block: 8px clamp(24px, 11dvh, 124px); }

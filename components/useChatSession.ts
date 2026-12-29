@@ -70,10 +70,12 @@ export function useChatSession() {
     const epoch = scope.current;
     const localId = "sending:" + ++serial.current;
     const roomId = session.roomId ?? localId;
+    // Only this question requests media. Keep the time budget for follow-ups.
+    const nextDraft: ChatDraft = { text: "", mode: "normal", level: draft.level };
     setSession((s) => {
       const entries = { ...s.entries };
       delete entries[key];
-      entries[roomId] = { draft: { ...draft, text: "" }, failed: entry?.failed, sending: true };
+      entries[roomId] = { draft: nextDraft, failed: entry?.failed, sending: true };
       return { ...s, roomId, questionId: undefined, entries };
     });
 
@@ -97,8 +99,8 @@ export function useChatSession() {
         const entries = { ...s.entries };
         const current = entries[roomId];
         delete entries[roomId];
-        const newer = entries[key]?.draft.text ? entries[key] : current;
-        entries[key] = newer?.draft.text
+        const newer = entries[key] ?? current;
+        entries[key] = newer && newer.draft !== nextDraft
           ? { draft: newer.draft, failed: draft }
           : { draft, failed: current?.failed };
         return { ...s, entries, roomId: s.roomId === roomId ? session.roomId : s.roomId };
