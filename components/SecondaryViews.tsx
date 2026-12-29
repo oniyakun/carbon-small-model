@@ -66,7 +66,7 @@ export function RankingView({ state, act }: Pick<PageProps, "state" | "act">) {
 
   return (
     <section className="view-page sec-page">
-      <PageIntro title="模型榜单" description="回答一次得 1 分，每个赞加 3 分，每个超级赞加 5 分。" />
+      <PageIntro title="答题榜" description="答一题得 1 分，收获一个赞加 3 分，超级赞加 5 分。" />
       <dl className="sec-stats">
         <div><dt>累计回答</dt><dd>{formatNumber(device.stats_answered)}</dd></div>
         <div><dt>累计获赞</dt><dd>{formatNumber(device.stats_likes)}</dd></div>
@@ -90,7 +90,7 @@ export function RankingView({ state, act }: Pick<PageProps, "state" | "act">) {
         : error ? <EmptyState icon={<RefreshCw size={24} />} title="榜单加载失败" text={error}
           action={<button type="button" className="ghost-btn small" onClick={() => load()}>重试</button>} />
         : !result?.list.length ? <EmptyState icon={<Trophy size={24} />} title="暂时无人上榜"
-          text="完成一次值班回答，就能参与排名。" />
+          text="答完第一题，就有机会上榜啦。" />
         : <>
           <div className="sec-rank-row sec-rank-heading">
             <span>排名</span><span>碳基小模型</span><span>回答</span><span>获赞</span><span>超级赞</span><span>得分</span>
@@ -163,7 +163,7 @@ export function TokenView({ state, act, notify }: PageProps) {
 
   return (
     <section className="view-page sec-page token-page">
-      <PageIntro title="我的算力" description="提问时花算力，值班回答和收到超级赞时赚算力。" />
+      <PageIntro title="我的算力" description="提问花算力，答题和收到超级赞都能赚算力。" />
       <dl className="sec-stats">
         <div><dt>可用算力</dt><dd>{formatNumber(device.credits)}</dd></div>
         <div><dt>今日项目额度已用</dt><dd>{used} <span>/ {quota}</span></dd></div>
@@ -177,8 +177,8 @@ export function TokenView({ state, act, notify }: PageProps) {
             const unlocked = color.level <= device.model_level;
             return (
               <button key={color.level} type="button" aria-pressed={selected}
-                disabled={!unlocked || !!busy || selected}
-                onClick={() => void run("set_model_color", { color: color.level }, `已切换为「${titles[color.level]}」`)}>
+                disabled={!unlocked || busy === "upgrade_model" || selected}
+                onClick={() => void act("set_model_color", { color: color.level }).catch(() => undefined)}>
                 <i aria-hidden style={{ background: `linear-gradient(135deg, ${color.colors.join(", ")})` }} />
                 <strong>{titles[color.level]}</strong>
                 {selected ? <span><Check size={14} /> 使用中</span> : <span>{unlocked ? "可切换" : `${color.price} 算力`}</span>}
@@ -229,10 +229,9 @@ export function TokenView({ state, act, notify }: PageProps) {
         label={upgrading ? "确认解锁" : "确认增加"} busy={!!busy} disabled={device.credits < cost}
         onClose={() => setPurchase(null)}
         onConfirm={async () => {
-          const result = upgrading
-            ? await run("upgrade_model", {}, `已解锁「${titles[next.level]}」`)
-            : await run("boost", {}, "今日额度已增加 10 次");
-          if (result) setPurchase(null);
+          setPurchase(null);
+          if (upgrading) await run("upgrade_model", {}, `已解锁「${titles[next.level]}」`);
+          else await run("boost", {}, "今天又能多回 10 次啦");
         }}>
         <p>将扣除 {cost} 算力，当前余额 {device.credits} 算力。
           {upgrading ? "解锁后会自动使用新称号。" : "增加的 10 次额度仅限今日使用。"}</p>
@@ -262,7 +261,7 @@ export function NotificationsView({ state, act, notify, initialId }: PageProps &
     <section className="view-page sec-page">
       <PageIntro title="通知" actions={
         <button type="button" className="ghost-btn small" disabled={!!busy || !unread.length}
-          onClick={() => void run("notif_read_all", {}, "全部通知已标为已读")}>
+          onClick={() => void act("notif_read_all").catch(() => undefined)}>
           <Check size={15} /> 全部已读
         </button>
       } />
@@ -295,7 +294,7 @@ export function NotificationsView({ state, act, notify, initialId }: PageProps &
               <p>{item.body}</p>
               <div className="sec-reply-actions">
                 {!item.read_at && <button type="button" disabled={!!busy}
-                  onClick={() => void run("notif_read", { id: item.id })}>标为已读</button>}
+                  onClick={() => void act("notif_read", { id: item.id }).catch(() => undefined)}>标为已读</button>}
                 {reported && typeof reportId === "string" && (submitted.has(reportId)
                   ? <span>已申诉</span>
                   : <button type="button" disabled={!!busy} onClick={() => {
@@ -310,10 +309,10 @@ export function NotificationsView({ state, act, notify, initialId }: PageProps &
       {appeal && <ConfirmDialog title="提交申诉" label="提交申诉" busy={!!busy} disabled={appealText.trim().length < 3}
         onClose={() => setAppeal(null)}
         onConfirm={async () => {
+          setAppeal(null);
           if (await run("appeal", { reportId: appeal.reportId, text: appealText.trim() }, "已提交申诉")) {
-            setAppeal(null);
             await run("notif_read", { id: appeal.id });
-          }
+          } else setAppeal(appeal);
         }}>
         <div className="field">
           <label htmlFor="appeal-text">申诉理由（3–200 字）</label>
@@ -458,7 +457,7 @@ export function SearchView({
           {projects.length ? (
             <section className="sec-result-group">
               <h2>
-                <span>长期项目</span>
+                  <span>项目和委托</span>
                 <em>{projects.length}</em>
               </h2>
               {projects.map((project) => (

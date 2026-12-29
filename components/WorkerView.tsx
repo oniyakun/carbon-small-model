@@ -11,18 +11,19 @@ import {
   MessageSquareText,
   Mic,
   PenLine,
-  Power,
+  Coffee,
+  Moon,
   ShieldCheck,
   SkipForward,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { SPRING } from "@/lib/motion";
-import { MODES, MODE_ORDER, REPORT_REASONS, type Mode } from "@/lib/config";
+import { MODES, MODE_ORDER, REPORT_REASONS, thinkingLabel, type Mode } from "@/lib/config";
 import type { AppState, QuestionRecord } from "@/lib/types";
 import { cn, formatNumber, formatTime } from "@/lib/utils";
 import { AnswerImage, AnswerTools, type AnswerSubmission } from "./AnswerTools";
-import { PageIntro } from "./SecondaryUi";
+import { WorkBreak } from "./WorkBreak";
 import { Modal } from "./Ui";
 import "./worker.css";
 
@@ -35,6 +36,7 @@ interface WorkerViewProps {
   onOpenTask?: () => void;
   taskOnly?: boolean;
   taskVisible?: boolean;
+  handingIn?: boolean;
 }
 
 const SKILLS = {
@@ -68,17 +70,16 @@ export function WorkerView(props: WorkerViewProps) {
   return <WorkerDesk {...props} />;
 }
 
-function WorkerDesk({ state, act, notify, onOpenTask, onOpenTokens }: WorkerViewProps) {
+function WorkerDesk({ state, act, onOpenTask, onOpenTokens, handingIn }: WorkerViewProps) {
   const { device, worker, queue } = state;
   const { online, current_question: current } = worker;
-  const [switching, setSwitching] = useState(false);
   const [confirmation, setConfirmation] = useState<Mode | "online" | "leave" | null>(null);
   const modes: Mode[] = device.restricted ? ["normal"] : worker.modes;
   const needsAge = (mode: Mode) => MODES[mode].adult && !device.adult;
   const modesEnabled = (mode: Mode) => mode === "normal" || modes.includes(mode);
 
   async function change(choice: Mode | "online" | "leave", confirmed = false) {
-    if (switching) return;
+    if (handingIn) return;
     const isMode = choice !== "online" && choice !== "leave";
     const enabling = isMode && !modesEnabled(choice);
     const requiresAge = choice === "online" ? modes.some(needsAge) : enabling && needsAge(choice);
@@ -86,54 +87,41 @@ function WorkerDesk({ state, act, notify, onOpenTask, onOpenTokens }: WorkerView
       setConfirmation(choice);
       return;
     }
-    const next = !isMode ? modes : enabling
-      ? [...modes, choice]
-      : modes.filter((mode) => mode !== choice);
-    setSwitching(true);
+    setConfirmation(null);
     try {
-      if (requiresAge) await act("set_adult");
-      await act("toggle_worker", { online: choice === "online", modes: next });
-      if (!isMode) notify(choice === "online" ? "已开始值班" : "已结束值班");
-      setConfirmation(null);
+      await act("toggle_worker", { online: choice === "online", confirmAdult: requiresAge,
+        ...(isMode ? { mode: choice, enabled: enabling } : {}) });
     } catch {
-      // The shell displays the server error, keeping the saved selection intact.
-    } finally {
-      setSwitching(false);
+      // The shared optimistic state restores the desk and notifies the user.
     }
   }
 
   return (
     <div className="view-scroll worker-page">
       <main className="view-page sec-page worker-desk">
-        <PageIntro
-          title="模型值班"
-          description="轮到你值班了。用自己的话，回答另一个人的问题。"
-          actions={
-            <button
-              className={cn("worker-power", online ? "ghost-btn" : "pill-btn")}
-              disabled={switching}
-              onClick={() => void change(online ? "leave" : "online")}
-              type="button"
-            >
-              {switching ? <LoaderCircle className="worker-spin" size={16} /> : <Power size={16} />}
-              {online ? "结束值班" : "开始值班"}
-            </button>
-          }
-        />
-
-        <div className={cn("worker-presence", online && "is-online")}>
-          <div role="status">
-            <strong><i aria-hidden="true" />{current ? "有问题待回答" : online ? "正在等待新问题" : "未值班"}</strong>
-            <p>
-              {current
-                ? MODES[current.mode].shortLabel + " · " + privacySafeText(current.text, state.mutes)
-                : online
-                  ? `${state.online.workers} 人值班 · ${queue.waiting} 个问题排队${queue.est_seconds > 0 ? " · 预计等待 " + queue.est_seconds + " 秒" : ""}`
-                  : "开始值班后，请保持页面在前台。新问题会自动弹出，回答后可获得算力。"}
+        <section className={cn("worker-presence", online && "is-online")}>
+          <div className="desk-intro">
+            <h1>{!online ? "准备好上班了吗？" : handingIn ? "正在交接…" : current ? "来题啦！" : "上班中，等题来！"}</h1>
+            <p role="status">
+              {!online
+                ? "挑好回答方式，帮人解个惑，顺便赚点算力。"
+                : handingIn ? "稍等一下，正在同步这道题。"
+                : current ? privacySafeText(current.text, state.mutes)
+                : `现在有 ${state.online.workers} 人上班，${queue.waiting} 个问题排队。新题会自动弹出。`}
             </p>
+            <div className="shift-actions">
+              {current && !handingIn && online && (
+                <button className="pill-btn" onClick={onOpenTask}>继续回答</button>
+              )}
+              <button className={cn("worker-power", online ? "ghost-btn" : "pill-btn")}
+                disabled={handingIn} onClick={() => void change(online ? "leave" : "online")} type="button">
+                {online ? <Moon size={16} /> : <Coffee size={17} />}
+                {online ? "下班休息" : "开始上班！"}
+              </button>
+            </div>
           </div>
-          {current && <button className="pill-btn small" onClick={onOpenTask}>继续回答</button>}
-        </div>
+          <WorkBreak online={online} />
+        </section>
 
         <section className="worker-section">
           <div className="worker-section-head">
@@ -149,7 +137,7 @@ function WorkerDesk({ state, act, notify, onOpenTask, onOpenTokens }: WorkerView
                 <button
                   aria-pressed={enabled}
                   className={cn("worker-skill", enabled && "enabled")}
-                  disabled={mode === "normal" || online || switching || restricted}
+                  disabled={mode === "normal" || online || handingIn || restricted}
                   key={mode}
                   onClick={() => void change(mode)}
                   type="button"
@@ -179,7 +167,7 @@ function WorkerDesk({ state, act, notify, onOpenTask, onOpenTokens }: WorkerView
 
         <section className="worker-section">
           <div className="worker-section-head">
-            <h2>值班记录</h2>
+            <h2>答题记录</h2>
             <button onClick={onOpenTokens} type="button">我的算力 <ArrowUpRight size={15} /></button>
           </div>
           <dl className="worker-totals">
@@ -189,8 +177,9 @@ function WorkerDesk({ state, act, notify, onOpenTask, onOpenTokens }: WorkerView
           </dl>
         </section>
         <details className="worker-guide">
-          <summary><ShieldCheck size={17} />值班须知<ChevronDown size={16} /></summary>
+          <summary><ShieldCheck size={17} />上班须知<ChevronDown size={16} /></summary>
           <ul>
+            <li>请把页面留在前台，来题时会自动弹出回答窗口。</li>
             <li>用自己的话回答，不复制其他 AI 的回复。</li>
             <li>请保护隐私，避免透露真实姓名、住址、学校和联系方式。</li>
             <li>遇到骚扰、违法或索取隐私的请求，请举报并跳过。</li>
@@ -199,18 +188,17 @@ function WorkerDesk({ state, act, notify, onOpenTask, onOpenTokens }: WorkerView
       </main>
       <Modal
         open={confirmation !== null}
-        title={confirmation === "leave" ? "结束值班？" : "确认年龄"}
+        title={confirmation === "leave" ? "要下班了吗？" : "确认年龄"}
         className="worker-dialog"
-        dismissible={!switching}
         onClose={() => setConfirmation(null)}
       >
         <p>{confirmation === "leave"
-          ? "当前问题将转交给其他值班员，未提交的回答会被清除。"
+          ? "这道题会交给别人，没发出去的回答会被清除。"
           : "图片和语音回答仅限年满 18 周岁的用户开启。确认后，下次无需重复确认。"}</p>
         <div className="modal-actions">
-          <button type="button" className="ghost-btn" disabled={switching} onClick={() => setConfirmation(null)}>取消</button>
-          <button type="button" className="pill-btn" disabled={switching} onClick={() => confirmation && void change(confirmation, true)}>
-            {confirmation === "leave" ? "结束值班" : "我已满 18 周岁"}
+          <button type="button" className="ghost-btn" onClick={() => setConfirmation(null)}>取消</button>
+          <button type="button" className="pill-btn" onClick={() => confirmation && void change(confirmation, true)}>
+            {confirmation === "leave" ? "确认下班" : "我已满 18 周岁"}
           </button>
         </div>
       </Modal>
@@ -270,7 +258,7 @@ function WorkerTask({
     setBusy("answer");
     try {
       await act("answer", { questionId: current.id, ...payload });
-      notify("回答已发送，奖励已到账");
+      notify(`回答已送达，赚到 ${current.reward} 算力！`);
     } catch {
       // Preserve the answer on failure. The shell shows the actionable error.
     } finally {
@@ -341,7 +329,7 @@ function WorkerTask({
           {context.length > 0 && <div className="task-thread-divider">当前问题</div>}
           <blockquote className="task-thread-question">{question}</blockquote>
           <div className="task-question-meta">
-            {question !== current.text && "已过滤屏蔽词 · "}算力档位 {current.thinking_level} · {formatTime(current.created_at)}
+            {question !== current.text && "已过滤屏蔽词 · "}思考强度 · {thinkingLabel(current.thinking_level)} · {formatTime(current.created_at)}
           </div>
         </div>
 
@@ -354,7 +342,7 @@ function WorkerTask({
           </button>
         </div>
         {expired ? (
-          <p className="task-expired" role="status">{busy === "answer" ? "正在提交回答…" : "本题已超时，正在更新值班状态…"}</p>
+          <p className="task-expired" role="status">{busy === "answer" ? "正在提交回答…" : "本题已超时，正在接下一题…"}</p>
         ) : (
           <AnswerTools
             question={current}

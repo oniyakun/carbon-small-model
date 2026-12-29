@@ -196,6 +196,7 @@ export type ViewName =
   | "ans"
   | "history"
   | "projects"
+  | "commissions"
   | "ranking"
   | "notifications"
   | "search"

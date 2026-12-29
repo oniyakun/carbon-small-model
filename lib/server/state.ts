@@ -143,16 +143,10 @@ export function toQuestionRecord(
 
 async function expireStale(supabase: SupabaseClient) {
   const now = new Date().toISOString();
-  await supabase
-    .from("questions")
-    .update({ status: "expired" })
-    .eq("status", "queued")
-    .lt("expires_at", now);
-  await supabase
-    .from("questions")
-    .update({ status: "expired" })
-    .eq("status", "assigned")
-    .lt("deadline", now);
+  await Promise.all([
+    supabase.from("questions").update({ status: "expired" }).eq("status", "queued").lt("expires_at", now),
+    supabase.from("questions").update({ status: "expired" }).eq("status", "assigned").lt("deadline", now),
+  ]);
 }
 
 async function claimIfAvailable(
@@ -176,18 +170,13 @@ export async function buildAppState(
   const supabase = createAdminClient();
   const deviceId = deviceInput.id;
 
-  await supabase
-    .from("devices")
-    .update({ last_seen: new Date().toISOString() })
-    .eq("id", deviceId);
-
-  await expireStale(supabase);
-
-  let { data: session } = await supabase
-    .from("worker_sessions")
-    .select("*")
-    .eq("device_id", deviceId)
-    .maybeSingle();
+  const [worker, deviceResult] = await Promise.all([
+    supabase.from("worker_sessions").select("*").eq("device_id", deviceId).maybeSingle().throwOnError(),
+    supabase.from("devices").update({ last_seen: new Date().toISOString() })
+      .eq("id", deviceId).select(PUBLIC_DEVICE_COLUMNS).single().throwOnError(),
+    expireStale(supabase),
+  ]);
+  let session = worker.data;
   if (!session) {
     const inserted = await supabase
       .from("worker_sessions")
@@ -231,21 +220,10 @@ export async function buildAppState(
       (session?.current_question_id as string | null) ?? null,
       workerModes,
     );
-    const refreshed = await supabase
-      .from("worker_sessions")
-      .select("*")
-      .eq("device_id", deviceId)
-      .maybeSingle();
-    session = refreshed.data ?? session;
   }
 
-  const [deviceResult, workerResult, questionsResult, notificationsResult, ledgerResult, blocksResult, mutesResult, projectsResult, onlineWorkersResult, queuedResult] =
+  const [workerResult, questionsResult, notificationsResult, ledgerResult, blocksResult, mutesResult, projectsResult, onlineWorkersResult, queuedResult] =
     await Promise.all([
-      supabase
-        .from("devices")
-        .select(PUBLIC_DEVICE_COLUMNS)
-        .eq("id", deviceId)
-        .single(),
       supabase.from("worker_sessions").select("*").eq("device_id", deviceId).maybeSingle(),
       supabase
         .from("questions")
@@ -290,6 +268,10 @@ export async function buildAppState(
         .gt("expires_at", new Date().toISOString()),
     ]);
 
+  // Incomplete snapshots would make a successful write appear to have rolled back.
+  for (const result of [workerResult, questionsResult, notificationsResult, ledgerResult, blocksResult, mutesResult, projectsResult]) {
+    if (result.error) throw result.error;
+  }
   const device = (deviceResult.data as DeviceRow | null) ?? deviceInput;
   const currentSession = workerResult.data ?? session;
   const dbQuestions = (questionsResult.data ?? []) as DbQuestion[];
@@ -302,7 +284,7 @@ export async function buildAppState(
   }
 
   const answersResult = allQuestionIds.length
-    ? await supabase.from("answers").select("*").in("question_id", allQuestionIds)
+    ? await supabase.from("answers").select("*").in("question_id", allQuestionIds).throwOnError()
     : { data: [] };
   const dbAnswers = (answersResult.data ?? []) as DbAnswer[];
   const answerIds = dbAnswers.map((answer) => answer.id);
@@ -320,11 +302,11 @@ export async function buildAppState(
         ? supabase
             .from("ratings")
             .select("answer_id,device_id,value,super_count")
-            .in("answer_id", answerIds)
+            .in("answer_id", answerIds).throwOnError()
         : Promise.resolve({ data: [] }),
       currentQuestionId
         ? supabase.from("questions").select("*").eq("id", currentQuestionId)
-          .eq("assigned_device_id", deviceId).eq("status", "assigned").maybeSingle()
+          .eq("assigned_device_id", deviceId).eq("status", "assigned").maybeSingle().throwOnError()
         : Promise.resolve({ data: null }),
       (projectsResult.data ?? []).length
         ? supabase

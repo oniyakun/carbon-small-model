@@ -1,0 +1,106 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { applyChange, applyProjectEdit, mutationKey } from "../lib/optimistic.ts";
+
+const at = "2026-12-29T08:00:00Z";
+const change = (action, payload = {}, cost = 0) => ({ id: "sending:1", at, action, payload, cost });
+const original = {
+  device: { credits: 150, model_level: 0, model_color: 0, stats_answered: 2, accept_dm: false },
+  worker: { online: false, modes: ["normal"], current_question: null, context: [] },
+  online: { workers: 0 },
+  mutes: [], blocks: [],
+  questions: [{ id: "q", answer: { id: "a", my_rating: null, up_count: 2, down_count: 2, my_super_count: 0, super_count: 2 } }],
+  notifications: [{ id: "n1", read_at: null }, { id: "n2", read_at: null }],
+  projects: [{ id: "p", pending_count: 0, status: "active", unread: 1 }],
+};
+
+test("each pending change can be dropped independently, including its credit delta", () => {
+  const first = change("super", { answerId: "a" }, 1);
+  const second = change("set_accept_dm", { value: true });
+  const snapshot = structuredClone(original);
+  const view = applyChange(applyChange(original, first), second);
+  assert.equal(view.device.credits, 149);
+  assert.equal(view.questions[0].answer.up_count, 3);
+  assert.equal(view.questions[0].answer.my_super_count, 1);
+  const reverted = applyChange(original, second);
+  assert.equal(reverted.device.accept_dm, true);
+  assert.equal(reverted.device.credits, 150);
+  assert.deepEqual(reverted.questions, original.questions);
+  assert.deepEqual(original, snapshot);
+});
+
+test("switching or removing a rating computes a delta and a receipt takes precedence", () => {
+  const rate = value => change("rate", { answerId: "a", value });
+  const up = applyChange(original, rate("up"));
+  const down = applyChange(up, rate("down"));
+  assert.equal(down.questions[0].answer.up_count, 2);
+  assert.equal(down.questions[0].answer.down_count, 3);
+  assert.deepEqual(applyChange(down, rate("none")).questions, original.questions);
+  const confirmed = applyChange(up, rate("down"), { up_count: 7, down_count: 4 });
+  assert.equal(confirmed.questions[0].answer.up_count, 7);
+  assert.equal(confirmed.questions[0].answer.down_count, 4);
+  assert.equal(mutationKey("rate", { answerId: "a" }), mutationKey("super", { answerId: "a" }));
+  assert.notEqual(mutationKey("rate", { answerId: "a" }), mutationKey("rate", { answerId: "b" }));
+});
+
+test("new conversations preview the correct intensity, mode and price, then use server IDs", () => {
+  const edit = change("ask", { text: "画一只猫", level: 4, mode: "draw", roomId: null }, 3);
+  const preview = applyChange(original, edit);
+  assert.equal(preview.questions[0].room_id, edit.id);
+  assert.equal(preview.questions[0].thinking_level, 4);
+  assert.equal(preview.questions[0].mode, "draw");
+  assert.equal(preview.device.credits, 147);
+  const accepted = applyChange(original, edit, { roomId: "room", questionId: "real" });
+  assert.equal(accepted.questions[0].id, "real");
+  assert.equal(accepted.room_id, "room");
+  assert.equal(accepted.device.credits, 147);
+});
+
+test("a shift starts immediately, and a late answer receipt cannot clear a newer task", () => {
+  const start = change("toggle_worker", { online: true });
+  const working = applyChange(original, start);
+  assert.equal(working.online.workers, 1);
+  assert.equal(working.worker.online, true);
+  const active = { ...working, worker: { ...working.worker, current_question: { id: "new", reward: 2 } } };
+  const late = applyChange(active, change("answer", { questionId: "old" }), { gained: 1 });
+  assert.equal(late.worker.current_question.id, "new");
+  const sent = applyChange(active, change("answer", { questionId: "new" }), { gained: 2 });
+  assert.equal(sent.worker.current_question, null);
+  assert.equal(sent.device.credits, 152);
+  assert.equal(sent.device.stats_answered, 3);
+});
+
+test("a failed mode change is not replayed by subsequent choices", () => {
+  const draw = change("toggle_worker", { online: false, mode: "draw", enabled: true });
+  const voice = change("toggle_worker", { online: false, mode: "voice", enabled: true });
+  const pending = applyChange(applyChange(original, draw), voice);
+  assert.deepEqual(pending.worker.modes, ["normal", "draw", "voice"]);
+  const restored = applyChange(original, voice);
+  assert.deepEqual(restored.worker.modes, ["normal", "voice"]);
+});
+
+test("marking all read does not alter previously recorded read times", () => {
+  const first = applyChange(original, change("notif_read", { id: "n1" }));
+  const next = applyChange(first, { ...change("notif_read_all"), at: "later" });
+  assert.deepEqual(next.notifications.map(item => item.read_at), [at, "later"]);
+  assert.deepEqual(original.notifications.map(item => item.read_at), [null, null]);
+});
+
+test("project messages, replies and thread creation preserve the original detail for rollback", () => {
+  const detail = { project: original.projects[0], messages: [], threads: [] };
+  const create = change("project_new_thread", { title: "周末" });
+  const pending = applyProjectEdit(detail, create);
+  assert.equal(pending.threads[0].id, "creating");
+  const created = applyProjectEdit(detail, create, { id: "t", title: "周末" });
+  const send = change("project_send", { text: "一起来画画", threadId: "t", mode: "draw" });
+  const draft = applyProjectEdit(created, send);
+  assert.equal(draft.messages[0].id, "sending");
+  const receipt = { ...draft.messages[0], id: "m" };
+  const sent = applyProjectEdit(created, send, receipt);
+  const replied = applyProjectEdit(sent, change("project_answer", { messageId: "m", imageDataUrl: "local-preview" }));
+  assert.equal(replied.messages[0].status, "answered");
+  assert.equal(replied.messages[0].answer_image_url, "local-preview");
+  assert.equal(sent.messages[0].status, "pending");
+  assert.equal(detail.messages.length, 0);
+  assert.equal(detail.threads.length, 0);
+});

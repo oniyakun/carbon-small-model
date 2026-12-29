@@ -1,5 +1,6 @@
+import { after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { MODEL_COLORS, PRICES, type Mode } from "../config";
+import { MODEL_COLORS, MODES, PRICES, type Mode } from "../config";
 import { clearSessionCookie, getOrCreateDevice, setSessionCookie } from "../auth";
 import { broadcastRefresh } from "../realtime";
 import { createAdminClient } from "../supabase/admin";
@@ -176,7 +177,7 @@ async function handleAsk(
     p_demo: false,
   });
 
-  await broadcastRefresh([device.id], true);
+  after(() => broadcastRefresh([device.id], true));
   return {
     questionId: created.question_id,
     roomId: created.room_id,
@@ -199,7 +200,7 @@ async function handleToggleWorker(
     !device.adult &&
     modes.some((mode) => mode === "photo" || mode === "voice")
   ) {
-    throw new ActionError("图片与语音消息值班需要先确认已满 18 周岁", 403, "ADULT_REQUIRED");
+    throw new ActionError("用图片或语音答题前，请先确认已满 18 周岁", 403, "ADULT_REQUIRED");
   }
 
   if (!online) {
@@ -207,7 +208,7 @@ async function handleToggleWorker(
       .from("worker_sessions")
       .select("current_question_id")
       .eq("device_id", device.id)
-      .maybeSingle();
+      .maybeSingle().throwOnError();
     if (session?.current_question_id) {
       await supabase
         .from("questions")
@@ -220,7 +221,7 @@ async function handleToggleWorker(
         })
         .eq("id", session.current_question_id)
         .eq("assigned_device_id", device.id)
-        .eq("status", "assigned");
+        .eq("status", "assigned").throwOnError();
     }
   }
 
@@ -230,8 +231,8 @@ async function handleToggleWorker(
     modes,
     current_question_id: null,
     last_seen: new Date().toISOString(),
-  });
-  await broadcastRefresh([device.id], true);
+  }).throwOnError();
+  after(() => broadcastRefresh([device.id], true));
   return { online, modes };
 }
 
@@ -288,7 +289,7 @@ async function handleAnswer(
       p_blur: blur,
       p_demo: false,
     });
-    await broadcastRefresh([device.id, question.device_id], true);
+    after(() => broadcastRefresh([device.id, question.device_id], true));
     return result;
   } catch (error) {
     if (chargedEffect) {
@@ -320,13 +321,13 @@ async function handleSkipJob(
     })
     .eq("id", questionId)
     .eq("assigned_device_id", device.id)
-    .eq("status", "assigned");
+    .eq("status", "assigned").throwOnError();
   await supabase
     .from("worker_sessions")
     .update({ current_question_id: null, last_seen: new Date().toISOString() })
     .eq("device_id", device.id)
-    .eq("current_question_id", questionId);
-  await broadcastRefresh([device.id], true);
+    .eq("current_question_id", questionId).throwOnError();
+  after(() => broadcastRefresh([device.id], true));
   return { skipped: true };
 }
 
@@ -356,7 +357,7 @@ async function handleRate(
     p_answer: answerId,
     p_value: value,
   });
-  await broadcastAnswerChange(supabase, answerId, device.id);
+  after(() => broadcastAnswerChange(supabase, answerId, device.id));
   return result;
 }
 
@@ -370,7 +371,7 @@ async function handleSuper(
     p_device: device.id,
     p_answer: answerId,
   });
-  await broadcastAnswerChange(supabase, answerId, device.id);
+  after(() => broadcastAnswerChange(supabase, answerId, device.id));
   return result;
 }
 
@@ -403,7 +404,7 @@ async function handleReportAnswer(
     );
     if (blockError) throw new ActionError("屏蔽失败，请重试");
     if (payload.blockOnly === true) {
-      await broadcastRefresh([device.id]);
+      after(() => broadcastRefresh([device.id]));
       return { blocked: true };
     }
   }
@@ -426,7 +427,7 @@ async function handleReportAnswer(
     body: `原因：${reason}`,
     data: { reportId: report.id, answerId },
   });
-  await broadcastRefresh([device.id, answer.worker_device_id as string]);
+  after(() => broadcastRefresh([device.id, answer.worker_device_id as string]));
   return { reportId: report.id, blocked: block };
 }
 
@@ -464,7 +465,7 @@ async function handleReportQuestion(
         scope: "question",
       },
       { onConflict: "device_id,blocked_device_id,scope" },
-    );
+    ).throwOnError();
   }
   await supabase.from("notifications").insert({
     device_id: question.device_id,
@@ -473,7 +474,7 @@ async function handleReportQuestion(
     body: `原因：${reason}`,
     data: { reportId: report.id, questionId },
   });
-  await broadcastRefresh([device.id, question.device_id as string]);
+  after(() => broadcastRefresh([device.id, question.device_id as string]));
   return { reportId: report.id };
 }
 
@@ -501,7 +502,7 @@ async function handleCreateProject(
     p_answer: answerId,
     p_title: typeof payload.title === "string" ? payload.title.slice(0, 30) : null,
   });
-  await broadcastRefresh([device.id, answer.worker_device_id as string]);
+  after(() => broadcastRefresh([device.id, answer.worker_device_id as string]));
   return result;
 }
 
@@ -518,7 +519,7 @@ async function handleProjectGet(
     await supabase.from("projects")
       .update({ [unreadField]: 0 })
       .eq("id", projectId)
-      .eq(unreadField, project[unreadField]);
+      .eq(unreadField, project[unreadField]).throwOnError();
   }
   const [threadsResult, messagesResult, partnerResult] = await Promise.all([
     supabase
@@ -583,6 +584,8 @@ async function handleProjectSend(
   const text = clampText(assertString(payload.text, "消息", 400), 200);
   if (!text) throw new ActionError("请输入消息");
   const mode = isMode(payload.mode) ? payload.mode : "normal";
+  if (MODES[mode].adult && !device.adult) throw new ActionError("使用图片或语音前，请先确认已满 18 周岁。", 403);
+  if (mode !== "normal" && device.restricted) throw new ActionError("目前只能发送文字请求", 403);
   const threadId =
     typeof payload.threadId === "string" && payload.threadId
       ? payload.threadId
@@ -621,7 +624,7 @@ async function handleProjectSend(
         daily_date: today,
         daily_multimodal_used: used + 1,
       })
-      .eq("id", device.id);
+      .eq("id", device.id).throwOnError();
   }
 
   const { data: message, error } = await supabase
@@ -644,7 +647,7 @@ async function handleProjectSend(
       updated_at: new Date().toISOString(),
       unread_worker: project.unread_worker + 1,
     })
-    .eq("id", projectId);
+    .eq("id", projectId).throwOnError();
   await supabase.from("notifications").insert({
     device_id: project.worker_device_id,
     kind: "project_request",
@@ -652,7 +655,7 @@ async function handleProjectSend(
     body: text.slice(0, 80),
     data: { projectId, messageId: message.id },
   });
-  await broadcastRefresh([device.id, project.worker_device_id]);
+  after(() => broadcastRefresh([device.id, project.worker_device_id]));
   return message;
 }
 
@@ -690,7 +693,7 @@ async function handleProjectAnswer(
         : null,
     },
   );
-  await broadcastRefresh([device.id, project.owner_device_id]);
+  after(() => broadcastRefresh([device.id, project.owner_device_id]));
   return result;
 }
 
@@ -703,6 +706,9 @@ async function handleProjectAction(
   const projectId = assertString(payload.projectId, "项目", 80);
   const project = await getProjectForDevice(supabase, projectId, device.id);
 
+  if (project.status !== "active" && action !== "project_delete" && action !== "project_report") {
+    throw new ActionError("项目已结束，仅可查看记录。", 409);
+  }
   if (action === "project_cancel") {
     if (project.owner_device_id !== device.id) throw new ActionError("没有权限取消", 403);
     const messageId = assertString(payload.messageId, "消息", 80);
@@ -711,12 +717,12 @@ async function handleProjectAction(
       .update({ status: "cancelled" })
       .eq("id", messageId)
       .eq("project_id", projectId)
-      .eq("status", "pending");
+      .eq("status", "pending").throwOnError();
   } else if (action === "project_block") {
     await supabase
       .from("projects")
       .update({ status: "blocked" })
-      .eq("id", projectId);
+      .eq("id", projectId).throwOnError();
     const partnerId =
       project.owner_device_id === device.id
         ? project.worker_device_id
@@ -728,20 +734,21 @@ async function handleProjectAction(
         scope: "dm",
       },
       { onConflict: "device_id,blocked_device_id,scope" },
-    );
+    ).throwOnError();
   } else if (action === "project_delete") {
     await supabase
       .from("projects")
       .update({ status: "deleted" })
-      .eq("id", projectId);
+      .eq("id", projectId).throwOnError();
   } else if (action === "project_rate") {
+    if (project.owner_device_id !== device.id) throw new ActionError("只有提问者可以评价回答", 403);
     const messageId = assertString(payload.messageId, "消息", 80);
     const value = payload.value === "down" ? "down" : payload.value === "none" ? null : "up";
     await supabase
       .from("project_messages")
       .update({ rating: value })
       .eq("id", messageId)
-      .eq("project_id", projectId);
+      .eq("project_id", projectId).throwOnError();
   } else if (action === "project_super") {
     if (project.owner_device_id !== device.id) throw new ActionError("只有委托方可以超级点赞", 403);
     const messageId = assertString(payload.messageId, "消息", 80);
@@ -762,7 +769,7 @@ async function handleProjectAction(
       .from("project_messages")
       .update({ super_count: next })
       .eq("id", messageId)
-      .eq("project_id", projectId);
+      .eq("project_id", projectId).throwOnError();
     await supabase.rpc("add_credits", {
       p_device: project.worker_device_id,
       p_amount: 1,
@@ -795,7 +802,7 @@ async function handleProjectAction(
       .select("*")
       .single();
     if (error || !thread) throw error ?? new ActionError("创建失败");
-    await broadcastRefresh([device.id, project.owner_device_id, project.worker_device_id]);
+    after(() => broadcastRefresh([device.id, project.owner_device_id, project.worker_device_id]));
     return thread;
   } else if (action === "project_report") {
     const messageId =
@@ -818,14 +825,14 @@ async function handleProjectAction(
       await supabase
         .from("projects")
         .update({ status: "blocked" })
-        .eq("id", projectId);
+        .eq("id", projectId).throwOnError();
     }
-    await broadcastRefresh([device.id, project.owner_device_id, project.worker_device_id]);
+    after(() => broadcastRefresh([device.id, project.owner_device_id, project.worker_device_id]));
     return { reportId: report.id };
   } else {
     throw new ActionError("未知的项目操作", 400);
   }
-  await broadcastRefresh([device.id, project.owner_device_id, project.worker_device_id]);
+  after(() => broadcastRefresh([device.id, project.owner_device_id, project.worker_device_id]));
   return { ok: true };
 }
 
@@ -847,29 +854,29 @@ async function handleSettings(
         p_ref: null,
       });
     }
-    await supabase.from("devices").update({ display_name: name }).eq("id", device.id);
-    await broadcastRefresh([device.id]);
+    await supabase.from("devices").update({ display_name: name }).eq("id", device.id).throwOnError();
+    after(() => broadcastRefresh([device.id]));
     return { name };
   }
   if (action === "set_adult") {
-    await supabase.from("devices").update({ adult: true }).eq("id", device.id);
-    await broadcastRefresh([device.id]);
+    await supabase.from("devices").update({ adult: true }).eq("id", device.id).throwOnError();
+    after(() => broadcastRefresh([device.id]));
     return { adult: true };
   }
   if (action === "set_accept_dm") {
     await supabase
       .from("devices")
       .update({ accept_dm: Boolean(payload.value) })
-      .eq("id", device.id);
-    await broadcastRefresh([device.id]);
+      .eq("id", device.id).throwOnError();
+    after(() => broadcastRefresh([device.id]));
     return { value: Boolean(payload.value) };
   }
   if (action === "set_link_global") {
     await supabase
       .from("devices")
       .update({ link_global: Boolean(payload.value) })
-      .eq("id", device.id);
-    await broadcastRefresh([device.id]);
+      .eq("id", device.id).throwOnError();
+    after(() => broadcastRefresh([device.id]));
     return { value: Boolean(payload.value) };
   }
   if (action === "upgrade_model") {
@@ -886,14 +893,14 @@ async function handleSettings(
     await supabase
       .from("devices")
       .update({ model_level: next.level, model_color: next.level })
-      .eq("id", device.id);
-    await broadcastRefresh([device.id]);
+      .eq("id", device.id).throwOnError();
+    after(() => broadcastRefresh([device.id]));
     return { level: next.level };
   }
   if (action === "set_model_color") {
     const color = Math.max(0, Math.min(device.model_level, Number(payload.color) || 0));
-    await supabase.from("devices").update({ model_color: color }).eq("id", device.id);
-    await broadcastRefresh([device.id]);
+    await supabase.from("devices").update({ model_color: color }).eq("id", device.id).throwOnError();
+    after(() => broadcastRefresh([device.id]));
     return { color };
   }
   if (action === "boost") {
@@ -914,8 +921,8 @@ async function handleSettings(
           ? device.daily_multimodal_limit + 10
           : 30,
       })
-      .eq("id", device.id);
-    await broadcastRefresh([device.id]);
+      .eq("id", device.id).throwOnError();
+    after(() => broadcastRefresh([device.id]));
     return { limit: sameDay ? device.daily_multimodal_limit + 10 : 30 };
   }
   if (action === "generate_login_code") {
@@ -932,7 +939,7 @@ async function handleSettings(
         if (!duplicate.data) break;
         code = randomCode();
       }
-      await supabase.from("devices").update({ login_code: code }).eq("id", device.id);
+      await supabase.from("devices").update({ login_code: code }).eq("id", device.id).throwOnError();
     }
     return { code };
   }
@@ -945,13 +952,13 @@ async function handleSettings(
       .maybeSingle();
     if (!target) throw new ActionError("转移码不存在或已失效", 404);
     await setSessionCookie(target as { id: string; auth_token: string });
-    await broadcastRefresh([device.id]);
+    after(() => broadcastRefresh([device.id]));
     return { deviceId: target.id };
   }
   if (action === "logout_code") {
     await clearSessionCookie();
     const fresh = await getOrCreateDevice();
-    await broadcastRefresh([device.id]);
+    after(() => broadcastRefresh([device.id]));
     return { deviceId: fresh.id };
   }
   if (action === "add_mute") {
@@ -966,7 +973,7 @@ async function handleSettings(
       .from("mute_words")
       .upsert({ device_id: device.id, word }, { onConflict: "device_id,word" });
     if (error) translateDbError(error);
-    await broadcastRefresh([device.id]);
+    after(() => broadcastRefresh([device.id]));
     return { word };
   }
   if (action === "delete_mute") {
@@ -975,8 +982,8 @@ async function handleSettings(
       .from("mute_words")
       .delete()
       .eq("device_id", device.id)
-      .eq("word", word);
-    await broadcastRefresh([device.id]);
+      .eq("word", word).throwOnError();
+    after(() => broadcastRefresh([device.id]));
     return { word };
   }
   if (action === "unblock") {
@@ -985,8 +992,8 @@ async function handleSettings(
       .from("worker_blocks")
       .delete()
       .eq("id", blockId)
-      .eq("device_id", device.id);
-    await broadcastRefresh([device.id]);
+      .eq("device_id", device.id).throwOnError();
+    after(() => broadcastRefresh([device.id]));
     return { blockId };
   }
   if (action === "notif_read") {
@@ -995,7 +1002,7 @@ async function handleSettings(
       .from("notifications")
       .update({ read_at: new Date().toISOString() })
       .eq("id", id)
-      .eq("device_id", device.id);
+      .eq("device_id", device.id).throwOnError();
     return { id };
   }
   if (action === "notif_read_all") {
@@ -1003,7 +1010,7 @@ async function handleSettings(
       .from("notifications")
       .update({ read_at: new Date().toISOString() })
       .eq("device_id", device.id)
-      .is("read_at", null);
+      .is("read_at", null).throwOnError();
     return { ok: true };
   }
   if (action === "appeal") {
@@ -1029,7 +1036,7 @@ async function handleSettings(
       body: "运营会在核对内容后处理你的申诉。",
       data: { reportId },
     });
-    await broadcastRefresh([device.id]);
+    after(() => broadcastRefresh([device.id]));
     return { reportId };
   }
   if (action === "erase_all") {
@@ -1067,8 +1074,8 @@ async function handleSettings(
         daily_multimodal_used: 0,
         daily_multimodal_limit: 20,
       })
-      .eq("id", device.id);
-    await broadcastRefresh([device.id]);
+      .eq("id", device.id).throwOnError();
+    after(() => broadcastRefresh([device.id]));
     return { erased: true };
   }
   if (action === "ad_event") {

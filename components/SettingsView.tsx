@@ -119,11 +119,11 @@ export function SettingsView({ state, act, notify }: PageProps) {
 
   async function updateName() {
     if (!canRename) return;
+    const previous = device.display_name;
+    setDialog(null);
+    setName(nickname);
     const saved = await run("set_name", { name: nickname }, "昵称已保存");
-    if (saved) {
-      setName(nickname);
-      setDialog(null);
-    }
+    if (!saved) setName(previous);
   }
 
   async function generateCode(renew: boolean) {
@@ -139,7 +139,8 @@ export function SettingsView({ state, act, notify }: PageProps) {
       text: "图片和语音消息仅对成年人开放。确认后无法在设置中撤销。",
       label: "我已满 18 周岁",
       submit: async () => {
-        if (await run("set_adult", {}, "已完成年龄确认")) setDialog(null);
+        setDialog(null);
+        await run("set_adult");
       },
     },
     rename: {
@@ -176,10 +177,8 @@ export function SettingsView({ state, act, notify }: PageProps) {
       label: "永久清空",
       submit: async () => {
         if (await run("erase_all", {}, "已清空个人数据")) {
-          setName("");
-          setMuteWord("");
-          setShowCode(false);
-          setDialog(null);
+          // Discard any drafts and media previews held by other views as well.
+          window.location.reload();
         }
       },
     },
@@ -217,12 +216,12 @@ export function SettingsView({ state, act, notify }: PageProps) {
             <button type="button" className="ghost-btn small" disabled={!!busy}
               onClick={() => setDialog("adult")}>确认年龄</button>}
         </div>
-        <ToggleRow title="接受长期项目委托" description="允许其他用户向你发起长期委托。"
-          checked={device.accept_dm} disabled={!!busy}
-          onChange={(value) => void run("set_accept_dm", { value })} />
-        <ToggleRow title="接收其他语言的问题" description="值班时也愿意尝试用其他语言回答。"
-          checked={device.link_global} disabled={!!busy}
-          onChange={(value) => void run("set_link_global", { value })} />
+        <ToggleRow title="接受长期委托" description="愿意和同一个人继续聊下去。"
+          checked={device.accept_dm}
+          onChange={(value) => void act("set_accept_dm", { value }).catch(() => undefined)} />
+        <ToggleRow title="接收其他语言的问题" description="上班时也愿意尝试用其他语言回答。"
+          checked={device.link_global}
+          onChange={(value) => void act("set_link_global", { value }).catch(() => undefined)} />
       </section>
 
       <section className="sec-panel">
@@ -293,25 +292,26 @@ export function SettingsView({ state, act, notify }: PageProps) {
         <div className="sec-setting-row sec-form-row">
           <div>
             <label htmlFor="mute-word">静音词</label>
-            <p>值班时隐藏问题中的这些词，已添加 {state.mutes.length}/30。</p>
+            <p>答题时隐藏这些词，已添加 {state.mutes.length}/30。</p>
           </div>
           <form className="sec-inline-form" onSubmit={(event) => {
             event.preventDefault();
-            if (canAdd && !busy) {
-              void run("add_mute", { word: muteWord.trim() }, "已添加静音词").then((response) => {
-                if (response) setMuteWord("");
+            if (canAdd) {
+              setMuteWord("");
+              void act("add_mute", { word: muteWord.trim() }).catch(() => {
+                setMuteWord((current) => current || muteWord);
               });
             }
           }}>
             <input className="input" id="mute-word" value={muteWord} maxLength={20}
-              disabled={busy === "add_mute"} onChange={(event) => setMuteWord(event.target.value)}
+              onChange={(event) => setMuteWord(event.target.value)}
               placeholder="输入不想回答的词" />
-            <button type="submit" className="ghost-btn small" disabled={!!busy || !canAdd}>添加</button>
+            <button type="submit" className="ghost-btn small" disabled={!canAdd}>添加</button>
           </form>
         </div>
         {state.mutes.length > 0 && <div className="sec-tags">
-          {state.mutes.map((word) => <button key={word} type="button" disabled={!!busy}
-            onClick={() => void run("delete_mute", { word }, "已移除静音词")} aria-label={`移除静音词 ${word}`}>
+          {state.mutes.map((word) => <button key={word} type="button"
+            onClick={() => void act("delete_mute", { word }).catch(() => undefined)} aria-label={`移除静音词 ${word}`}>
             <span>{word}</span> <X size={14} />
           </button>)}
         </div>}

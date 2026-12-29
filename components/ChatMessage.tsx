@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { AnswerImage } from "./AnswerTools";
 import { AnchoredPanel } from "./AnchoredPanel";
 
@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import type { AnswerRecord, QuestionRecord } from "@/lib/types";
-import { MODES } from "@/lib/config";
+import { MODES, thinkingLabel } from "@/lib/config";
 import { EASE_OUT, RISE, riseTransition, SPRING } from "@/lib/motion";
 import { cn, formatTime } from "@/lib/utils";
 
@@ -97,7 +97,7 @@ function AnswerText({ text, reveal }: { text: string; reveal: boolean }) {
   );
 }
 
-export function ChatMessage({
+export const ChatMessage = memo(function ChatMessage({
   question,
   reveal = false,
   busy,
@@ -140,7 +140,7 @@ export function ChatMessage({
           <ModeIcon size={12} aria-hidden="true" />
           <span>{mode.shortLabel}</span>
           <span aria-hidden="true">·</span>
-          <span>算力档位 {question.thinking_level}</span>
+          <span>思考强度 · {thinkingLabel(question.thinking_level)}</span>
           <span aria-hidden="true">·</span>
           <time dateTime={question.created_at}>{formatTime(question.created_at)}</time>
         </div>
@@ -220,7 +220,7 @@ export function ChatMessage({
               const Icon = positive ? ThumbsUp : ThumbsDown;
               return (
                 <button key={rating} className="answer-action" title={label} aria-label={label}
-                  aria-pressed={answer.my_rating === rating} disabled={busy}
+                  aria-pressed={answer.my_rating === rating}
                   onClick={() => onRate(answer, answer.my_rating === rating ? "none" : rating)}>
                   <Icon size={16} />
                   {(positive ? answer.up_count : answer.down_count) || null}
@@ -259,4 +259,4 @@ export function ChatMessage({
       ) : null}
     </article>
   );
-}
+});

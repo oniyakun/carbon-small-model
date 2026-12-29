@@ -61,9 +61,12 @@ try {
   });
   await resumed;
   console.log("PASS: simulated background pause and foreground refresh");
-  await action(worker.context, "toggle_worker", { online: true, modes: ["normal"] });
-  await worker.page.reload({ waitUntil: "domcontentloaded" });
-  await worker.page.locator(".chat-view").waitFor({ timeout: 60000 });
+  await worker.page.getByRole("button", { name: "我来答" }).click();
+  const shift = worker.page.waitForResponse((response) =>
+    response.url().endsWith("/api/action") && response.request().postDataJSON().action === "toggle_worker");
+  await worker.page.getByRole("button", { name: "开始上班！" }).click();
+  await worker.page.getByRole("button", { name: "下班休息" }).waitFor();
+  assert.equal((await shift).status(), 200);
   const marker = `端到端验证 ${Date.now()}`;
   await asker.page.getByRole("textbox", { name: "输入问题" }).fill(marker);
   const submitted = asker.page.waitForResponse((response) =>
@@ -99,6 +102,13 @@ try {
   await worker.page.locator(".my-conversation .answer-text").filter({ hasText: answer }).waitFor();
   assert.equal(await worker.page.locator(".my-conversation .answer-meta strong").innerText(), "我的回答");
   console.log("PASS: answer history opens the matching conversation");
+  await worker.page.getByRole("button", { name: /我的工位/ }).click();
+  const ended = worker.page.waitForResponse((response) =>
+    response.url().endsWith("/api/action") && response.request().postDataJSON().action === "toggle_worker");
+  await worker.page.getByRole("button", { name: "下班休息" }).click();
+  await worker.page.getByRole("button", { name: "开始上班！" }).waitFor();
+  assert.equal((await ended).status(), 200);
+  console.log("PASS: worker can leave the shift");
 } finally {
   for (const context of created) {
     try { await action(context, "toggle_worker", { online: false }); } catch { /* cleanup continues */ }

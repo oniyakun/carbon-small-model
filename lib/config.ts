@@ -1,6 +1,6 @@
 export const PRODUCT_NAME = "能工智人";
 export const PRODUCT_TAGLINE = "100% 碳基参数 · 0% 硅基算力";
-export const PRODUCT_DESCRIPTION = "在能工智人，每个回答都来自真人。向另一位碳基小模型提问，或自己值班，用文字、照片、画作和语音回答。";
+export const PRODUCT_DESCRIPTION = "在能工智人，每个人都是碳基小模型。想问就问，想答就上班！用文字、照片、画作和语音交换彼此的奇思妙想。";
 export const EVOLUTION_TITLES = ["早期人族", "南方古猿", "能人", "直立人", "海德堡人", "尼安德特人", "智人"];
 
 export type Mode = "normal" | "photo" | "draw" | "voice";
@@ -63,7 +63,11 @@ export const MODE_ORDER: Mode[] = ["normal", "photo", "draw", "voice"];
 
 export const WORKER_MODES: Mode[] = ["photo", "draw", "voice"];
 
-export const THINKING_LABELS = ["省电", "轻量", "标准", "深度", "拉满"];
+export const THINKING_LABELS = ["快速", "轻量", "标准", "深度", "极致"] as const;
+
+export function thinkingLabel(level: number) {
+  return THINKING_LABELS[level - 1] ?? THINKING_LABELS[2];
+}
 
 export const MODEL_COLORS = [
   { name: "石墨灰", level: 0, price: 0, colors: ["#8b929e", "#4b5059"] },
@@ -130,7 +134,7 @@ export const PROMPTS: Record<Mode, string[]> = {
     "用照片回答：你最近在重复做什么？",
   ],
   draw: [
-    "画一只正在值班的碳基小模型。",
+    "画一只假装在认真上班的小猫。",
     "把“星期一”画成一个小怪物。",
     "画一个未来的早餐摊。",
     "用简笔画表现你现在的心情。",
@@ -183,7 +187,7 @@ export const REPORT_REASONS = {
 
 export const NAV_LABELS = {
   ask: "新对话",
-  ans: "模型值班",
+  ans: "我的工位",
   history: "我的回答",
   projects: "长期项目",
   ranking: "模型榜单",

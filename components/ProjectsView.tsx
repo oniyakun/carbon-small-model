@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import {
   ArrowLeft, ArrowUp, ChevronRight, Clock3, FolderOpen, RefreshCw, Star, ThumbsDown, ThumbsUp,
 } from "lucide-react";
 import { MODE_ORDER, MODES, PRICES, REPORT_REASONS, type Mode } from "@/lib/config";
+import { applyProjectEdit, type ProjectEdit } from "@/lib/optimistic";
 import type { ProjectDetail, ProjectMessage, ProjectThread } from "@/lib/types";
 import { ago, formatDate } from "@/lib/utils";
 import { AnswerImage, AnswerTools } from "./AnswerTools";
@@ -10,26 +11,42 @@ import { Choice } from "./Motion";
 import { Modal } from "./Ui";
 import { ConfirmDialog, EmptyState, Loading, PageIntro, usePageAction, type PageProps } from "./SecondaryUi";
 
+type DraftStore = {
+  drafts: Record<string, string>;
+  setDrafts: Dispatch<SetStateAction<Record<string, string>>>;
+  unsent: Record<string, string>;
+  setUnsent: Dispatch<SetStateAction<Record<string, string>>>;
+  modes: Record<string, Mode>;
+  setModes: Dispatch<SetStateAction<Record<string, Mode>>>;
+};
+
+// Project thread and message IDs are unique. Keep text drafts in memory
+// while changing roles and clear them when switching identities.
+export function useProjectDrafts() {
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [unsent, setUnsent] = useState<Record<string, string>>({});
+  const [modes, setModes] = useState<Record<string, Mode>>({});
+  return { drafts, setDrafts, unsent, setUnsent, modes, setModes };
+}
+
 interface ProjectsProps extends PageProps {
-  initialId?: string | null;
-  onConsumed?: () => void;
+  store: DraftStore;
+  role: ProjectDetail["project"]["role"];
+  selected: string | null;
+  onSelect: (id: string | null) => void;
   refresh: () => Promise<void>;
 }
 
-export function ProjectsView({ initialId, onConsumed, refresh, ...props }: ProjectsProps) {
-  const [selected, setSelected] = useState(initialId);
+export function ProjectsView({ role, selected, onSelect, refresh, ...props }: ProjectsProps) {
   const [refreshing, setRefreshing] = useState(false);
-  const { projects } = props.state;
+  const projects = props.state.projects.filter((item) => item.role === role);
+  const asking = role === "owner";
 
-  useEffect(() => {
-    if (initialId) onConsumed?.();
-  }, [initialId, onConsumed]);
-
-  if (selected) return <ProjectConversation key={selected} {...props} id={selected} onBack={() => setSelected(null)} />;
+  if (selected) return <ProjectConversation key={selected} {...props} id={selected} onBack={() => onSelect(null)} />;
 
   return (
     <section className="view-page sec-page">
-      <PageIntro title="长期项目" description="与同一位碳基小模型继续对话，对方离线时也可以留言。"
+      <PageIntro title={asking ? "我发起的项目" : "收到的委托"} description={asking ? "和聊得来的碳基小模型接着聊，对方不在也能留言。" : "有人想接着听你聊。就算下班了，也可以慢慢回。"}
         actions={<button type="button" className="ghost-btn small" disabled={refreshing}
           onClick={() => {
             setRefreshing(true);
@@ -38,15 +55,14 @@ export function ProjectsView({ initialId, onConsumed, refresh, ...props }: Proje
           <RefreshCw size={15} className={refreshing ? "sec-spin" : ""} /> 刷新
         </button>}
       />
-      {!projects.length ? <EmptyState icon={<FolderOpen size={25} />} title="还没有长期项目"
-        text={`在回答下方的更多操作里选择「建立长期项目」，需要 ${PRICES.createProject} 算力。`} />
-        : (["owner", "worker"] as const).map((role) => {
-          const group = projects.filter((project) => project.role === role);
-          return group.length > 0 && (
-            <section key={role} className="sec-result-group">
-              <h2>{role === "owner" ? "我发起的" : "我负责的"} <span>{group.length}</span></h2>
-              {group.map((project) => (
-                <button type="button" key={project.id} className="sec-result-card" onClick={() => setSelected(project.id)}>
+      {!projects.length ? <EmptyState icon={<FolderOpen size={25} />}
+        title={asking ? "还没发起过项目" : "暂时没有新委托"}
+        text={asking ? `在喜欢的回答下点「更多操作」，花 ${PRICES.createProject} 算力建立长期项目。`
+          : "有人把你的回答加入长期项目后，就能在这里接着聊。"} />
+        : <div className="sec-stack">
+              {projects.map((project) => (
+                <button type="button" key={project.id} className="sec-result-card"
+                  disabled={project.id.startsWith("creating:")} onClick={() => onSelect(project.id)}>
                   <FolderOpen size={18} />
                   <span>
                     <strong>{project.title}</strong>
@@ -59,23 +75,23 @@ export function ProjectsView({ initialId, onConsumed, refresh, ...props }: Proje
                   <ChevronRight size={17} />
                 </button>
               ))}
-            </section>
-          );
-        })}
+          </div>}
     </section>
   );
 }
 
-function ProjectConversation({ state, act, notify, id, onBack }: PageProps & {
+function ProjectConversation({ state, act, notify, id, onBack, store }: PageProps & {
+  store: DraftStore;
   id: string;
   onBack: () => void;
 }) {
-  const [detail, setDetail] = useState<ProjectDetail | null>(null);
+  const [confirmed, setDetail] = useState<ProjectDetail | null>(null);
+  const [pending, setPending] = useState<ProjectEdit | null>(null);
+  const { drafts, setDrafts, unsent, setUnsent, modes, setModes } = store;
+  const detail = confirmed && pending ? applyProjectEdit(confirmed, pending) : confirmed;
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
   const [thread, setThread] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [modes, setModes] = useState<Record<string, Mode>>({});
   const [threadTitle, setThreadTitle] = useState("");
   const [dialog, setDialog] = useState<"delete" | "block" | "new" | null>(null);
   const [ageChoice, setAgeChoice] = useState<{ id: string; mode: Mode } | null>(null);
@@ -84,12 +100,14 @@ function ProjectConversation({ state, act, notify, id, onBack }: PageProps & {
   const list = useRef<HTMLDivElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
   const nearEnd = useRef(true);
+  const readVersion = useRef(0);
   const summary = state.projects.find((item) => item.id === id);
   const isOwner = detail?.project.role === "owner";
   const project = detail?.project ?? summary;
   const active = project?.status === "active";
   const threads = detail?.threads ?? [];
-  const activeThread = threads.find((item) => item.id === thread) ?? threads[0];
+  const selectedThread = pending?.action === "project_new_thread" ? "creating" : thread;
+  const activeThread = threads.find((item) => item.id === selectedThread) ?? threads[0];
   const threadId = activeThread?.id;
   const messages = (detail?.messages ?? []).filter((message) => message.thread_id === threadId);
   const draft = threadId ? drafts[threadId] ?? "" : "";
@@ -100,18 +118,20 @@ function ProjectConversation({ state, act, notify, id, onBack }: PageProps & {
   const reasons = isOwner ? REPORT_REASONS.answer : REPORT_REASONS.question;
 
   useEffect(() => {
+    if (busy || id.startsWith("creating:")) return;
+    const version = ++readVersion.current;
     let cancelled = false;
     void act("project_get", { projectId: id }).then((result) => {
-      if (cancelled) return;
+      if (cancelled || version !== readVersion.current) return;
       const next = result as ProjectDetail;
       setDetail(next);
       setError(false);
       setThread((current) => current ?? next.messages.at(-1)?.thread_id ?? next.threads[0]?.id ?? null);
     }).catch(() => {
-      if (!cancelled) setError(true);
+      if (!cancelled && version === readVersion.current) setError(true);
     });
     return () => { cancelled = true; };
-  }, [act, id, revision, summary?.updated_at, summary?.pending_count, summary?.status]);
+  }, [act, id, revision, busy, summary?.updated_at, summary?.status]);
 
   useEffect(() => {
     nearEnd.current = true;
@@ -128,49 +148,37 @@ function ProjectConversation({ state, act, notify, id, onBack }: PageProps & {
   }
 
   async function change(action: string, payload: Record<string, unknown>, success?: string) {
+    if (busy) return;
+    const edit = { action, payload, at: new Date().toISOString(), sender: state.device.id };
+    readVersion.current++;
+    setPending(edit);
     const result = await run(action, { projectId: id, ...payload }, success);
     if (result) {
-      if (action === "project_answer" || action === "project_cancel") {
-        setDetail((current) => current && ({
-          ...current,
-          messages: current.messages.map((message) => message.id === payload.messageId && message.status === "pending"
-            ? {
-              ...message,
-              status: action === "project_cancel" ? "cancelled" : "answered",
-              answer_text: typeof payload.text === "string" ? payload.text : null,
-              answer_audio_url: typeof payload.audioDataUrl === "string" ? payload.audioDataUrl : null,
-              answer_image_url: typeof payload.imageDataUrl === "string" ? payload.imageDataUrl : null,
-            }
-            : message),
-        }));
+      if (action === "project_answer") {
+        setDrafts((current) => ({ ...current, [String(payload.messageId)]: "" }));
       }
-      // Rating and thread mutations don't change the summary timestamp.
-      if (action === "project_delete") onBack();
-      else reload();
+      setDetail((current) => current && applyProjectEdit(current, edit, result));
     }
+    setPending(null);
     return result;
   }
 
   async function send() {
     if (busy || !draft.trim() || !threadId || !active) return;
     nearEnd.current = true;
-    if (await change("project_send", { threadId, text: draft.trim(), mode: draftMode })) {
-      setDrafts((current) => ({ ...current, [threadId]: "" }));
-    }
+    setDrafts((current) => ({ ...current, [threadId]: "" }));
+    const result = await change("project_send", { threadId, text: draft.trim(), mode: draftMode });
+    if (!result) setUnsent((current) => ({ ...current, [threadId]: draft }));
   }
 
   async function createThread() {
     if (busy || state.device.credits < PRICES.newProjectThread) return;
-    const created = await change("project_new_thread", { title: threadTitle.trim() || "新对话" },
-      "已创建新对话") as ProjectThread | undefined;
+    setDialog(null);
+    const created = await change("project_new_thread", { title: threadTitle.trim() || "新对话" }) as ProjectThread | undefined;
     if (created) {
-      setDetail((current) => !current || current.threads.some((item) => item.id === created.id)
-        ? current
-        : { ...current, threads: [...current.threads, created] });
       setThread(created.id);
-      setDialog(null);
       setThreadTitle("");
-    }
+    } else setDialog("new");
   }
 
   function reportMessage(messageId: string) {
@@ -186,6 +194,7 @@ function ProjectConversation({ state, act, notify, id, onBack }: PageProps & {
   }
 
   function renderReply(message: ProjectMessage) {
+    if (message.id === "sending") return <span role="status" className="sec-field-hint">正在发送…</span>;
     if (message.status === "cancelled") return <p className="sec-muted-note">请求已取消</p>;
     if (message.status === "answered") {
       return (
@@ -203,7 +212,9 @@ function ProjectConversation({ state, act, notify, id, onBack }: PageProps & {
           {message.answer_audio_url && <div className="chat-audio-card">
             <audio src={message.answer_audio_url} controls preload="metadata" aria-label="项目语音回答" />
           </div>}
-          {active && <div className="sec-reply-actions">
+          {pending?.action === "project_answer" && pending.payload.messageId === message.id
+            ? <span className="sec-field-hint">正在送出回答…</span>
+            : active && <div className="sec-reply-actions">
             {isOwner && <>
               {(["up", "down"] as const).map((value) => {
                 const Icon = value === "up" ? ThumbsUp : ThumbsDown;
@@ -253,11 +264,14 @@ function ProjectConversation({ state, act, notify, id, onBack }: PageProps & {
         {replyMode === "normal" ? <>
           <textarea className="textarea" maxLength={2000} value={text} rows={3}
             aria-label="项目回复" placeholder="回复这条委托…" disabled={!!busy}
-            onChange={(event) => setDrafts({ ...drafts, [message.id]: event.target.value })} />
+            onChange={(event) => {
+              const value = event.target.value;
+              setDrafts((current) => ({ ...current, [message.id]: value }));
+            }} />
           <div className="sec-answer-actions">
             <span>{text.length}/2000</span>
             <button type="button" className="pill-btn small" disabled={!!busy || !text.trim()}
-              onClick={() => void change("project_answer", { messageId: message.id, text: text.trim() }, "回复已送达")}>
+              onClick={() => void change("project_answer", { messageId: message.id, text: text.trim() })}>
               发送回复
             </button>
           </div>
@@ -276,7 +290,7 @@ function ProjectConversation({ state, act, notify, id, onBack }: PageProps & {
   return (
     <section className="view-page sec-page sec-project-detail">
       <div className="sec-detail-top">
-        <button type="button" className="icon-btn" disabled={!!busy} onClick={onBack} aria-label="返回项目列表">
+        <button type="button" className="icon-btn" disabled={!!busy} onClick={onBack} aria-label={isOwner ? "返回项目列表" : "返回委托列表"}>
           <ArrowLeft size={19} />
         </button>
         <div className="sec-partner">
@@ -309,10 +323,13 @@ function ProjectConversation({ state, act, notify, id, onBack }: PageProps & {
         const el = event.currentTarget;
         nearEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
       }}>
-        {!detail ? (!error && <Loading>正在读取项目…</Loading>)
+        {!detail ? (!error && <Loading>{id.startsWith("creating:") ? "正在把这段问答放进项目…" : "正在读取项目…"}</Loading>)
           : !messages.length ? <EmptyState icon={<FolderOpen size={24} />} title="还没有消息"
             text={isOwner ? "在下方输入你的第一条委托。" : "对方发起委托后，你就可以在这里回复。"} />
-          : messages.map((message) => (
+          : messages.map((message) => {
+            const posting = pending?.action === "project_answer" && pending.payload.messageId === message.id;
+            const original = posting ? confirmed?.messages.find((item) => item.id === message.id) : null;
+            return (
             <article key={message.id} className="chat-turn">
               <div className="message-user">
                 <div className="user-bubble">{message.text}</div>
@@ -320,21 +337,29 @@ function ProjectConversation({ state, act, notify, id, onBack }: PageProps & {
                   {message.is_seed && "首次问答 · "}{MODES[message.mode].shortLabel} · {formatDate(message.created_at)}
                 </div>
               </div>
-              {renderReply(message)}
+              <div hidden={posting}>{renderReply(original ?? message)}</div>
+              {posting && renderReply(message)}
             </article>
-          ))}
+          );})}
       </div>
 
       {isOwner && active && threadId ? (
         <div className="sec-project-composer">
+          {unsent[threadId] && <button type="button" className="failed-draft" onClick={() => {
+            setDrafts((current) => ({ ...current, [threadId]: unsent[threadId] }));
+            setUnsent((current) => ({ ...current, [threadId]: draft }));
+          }}>恢复未发送的草稿</button>}
           <div className="sec-mode-pills" role="group" aria-label="项目回复模式">
             {MODE_ORDER.map((mode) => <Choice group="项目回复模式" key={mode} type="button" aria-pressed={draftMode === mode}
               disabled={!!busy || (mode !== "normal" && state.device.restricted)}
               onClick={() => chooseMode(threadId, mode)}>{MODES[mode].shortLabel}</Choice>)}
           </div>
           <div className="sec-composer-row">
-            <textarea value={draft} rows={2} maxLength={200} disabled={!!busy} aria-label="项目请求"
-              onChange={(event) => setDrafts({ ...drafts, [threadId]: event.target.value })}
+            <textarea value={draft} rows={2} maxLength={200} readOnly={threadId === "creating"} aria-label="项目请求"
+              onChange={(event) => {
+                const value = event.target.value;
+                setDrafts((current) => ({ ...current, [threadId]: value }));
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing &&
                   event.nativeEvent.keyCode !== 229 && !window.matchMedia("(pointer: coarse)").matches) {
@@ -358,10 +383,10 @@ function ProjectConversation({ state, act, notify, id, onBack }: PageProps & {
       {ageChoice && <ConfirmDialog title="确认已满 18 周岁" label="我已满 18 周岁" busy={!!busy}
         onClose={() => setAgeChoice(null)}
         onConfirm={async () => {
-          if (await run("set_adult")) {
-            setModes((current) => ({ ...current, [ageChoice.id]: ageChoice.mode }));
-            setAgeChoice(null);
-          }
+          const previous = modes[ageChoice.id] ?? "normal";
+          setModes((current) => ({ ...current, [ageChoice.id]: ageChoice.mode }));
+          setAgeChoice(null);
+          if (!await run("set_adult")) setModes((current) => ({ ...current, [ageChoice.id]: previous }));
         }}>
         <p>图片和语音消息仅对成年人开放。确认后无法在设置中撤销。</p>
       </ConfirmDialog>}
@@ -387,7 +412,9 @@ function ProjectConversation({ state, act, notify, id, onBack }: PageProps & {
         busy={!!busy} danger onClose={() => setDialog(null)}
         onConfirm={async () => {
           const action = dialog === "block" ? "project_block" : "project_delete";
-          if (await change(action, {}, dialog === "block" ? "已停止响应" : "项目已删除")) setDialog(null);
+          setDialog(null);
+          if (action === "project_delete") onBack();
+          await change(action, {});
         }}>
         <p>{dialog === "block" ? "停止后，双方只能查看历史记录，无法继续发送消息。" : "项目将从双方的列表中移除，删除后无法恢复。"}</p>
       </ConfirmDialog>}
@@ -395,7 +422,8 @@ function ProjectConversation({ state, act, notify, id, onBack }: PageProps & {
       {report && <ConfirmDialog title={isOwner ? "举报项目回复" : "举报项目问题"}
         label="提交举报" busy={!!busy} danger onClose={() => setReport(null)}
         onConfirm={async () => {
-          if (await change("project_report", report, "举报已提交")) setReport(null);
+          setReport(null);
+          if (!await change("project_report", report, "举报已提交")) setReport(report);
         }}>
         <div className="field">
           <label htmlFor="project-report-reason">举报原因</label>

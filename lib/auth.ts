@@ -55,7 +55,7 @@ export async function getCurrentDevice(): Promise<DeviceRow | null> {
     .select(PUBLIC_DEVICE_COLUMNS)
     .eq("id", id)
     .eq("auth_token", token)
-    .maybeSingle();
+    .maybeSingle().throwOnError();
   return (data as DeviceRow | null) ?? null;
 }
 

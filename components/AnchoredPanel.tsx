@@ -3,12 +3,13 @@
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
-export function AnchoredPanel({ anchor, children, label, close, align = "start" }: {
+export function AnchoredPanel({ anchor, children, label, close, align = "start", className = "" }: {
   anchor: RefObject<HTMLButtonElement | null>;
   children: ReactNode;
   label: string;
   close: () => void;
   align?: "start" | "end";
+  className?: string;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -64,7 +65,7 @@ export function AnchoredPanel({ anchor, children, label, close, align = "start" 
   }, []);
 
   return createPortal(
-    <div ref={panel} className="chat-panel" role="group" aria-label={label}>{children}</div>,
+    <div ref={panel} className={`chat-panel ${className}`} role="group" aria-label={label}>{children}</div>,
     document.body,
   );
 }

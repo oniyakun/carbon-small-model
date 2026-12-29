@@ -4,10 +4,9 @@
 
 import {
   ArrowUp,
-  Brain,
   Brush,
   Check,
-  ArrowDown, BookOpen, ChevronDown, ChevronRight, Heart,
+  ArrowDown, BookOpen, ChevronRight, Heart,
   Copy,
   Dices,
   Download,
@@ -30,15 +29,17 @@ import {
   useLayoutEffect,
 } from "react";
 import { Modal } from "./Ui";
+import type { useChatSession } from "./useChatSession";
+import type { Change } from "@/lib/optimistic";
 import { motion, useReducedMotion } from "motion/react";
 import { SPRING, pageTransition } from "@/lib/motion";
+import { ThinkingControl } from "./ThinkingControl";
 import { AnchoredPanel } from "./AnchoredPanel";
 import {
   MODES,
   MODE_ORDER,
   PROMPTS,
   REPORT_REASONS,
-  THINKING_LABELS,
   PRICES,
   PRODUCT_NAME,
   PRODUCT_TAGLINE,
@@ -56,17 +57,16 @@ interface ChatViewProps {
   act: (action: string, payload?: Record<string, unknown>) => Promise<unknown>;
   onGoWorker: () => void;
   onOpenTokens: () => void;
-  onOpenProjects: (id?: string) => void;
+  onStartProject: (answerId: string, questionId: string, title: string) => void;
   notify: (message: string, type?: "ok" | "error") => void;
-  selectedRoom: string | null;
-  targetQuestion?: string;
-  onRoomStarted: (roomId: string) => void;
+  session: ReturnType<typeof useChatSession>;
+  pending: Change[];
 }
 
 const SUGGESTIONS = [
-  { Icon: Heart, label: "聊聊今天", prompt: "今天有点累，可以陪我聊一会儿吗？", mode: "normal" },
-  { Icon: Brush, label: "画一张图", prompt: "画一只正在值班的碳基小模型。", mode: "draw" },
-  { Icon: BookOpen, label: "讲个故事", prompt: "给我讲一个只有三句话的悬疑故事。", mode: "normal" },
+  { Icon: Heart, label: "陪我聊聊", prompt: "今天有点累，可以陪我聊一会儿吗？", mode: "normal" },
+  { Icon: Brush, label: "画一张图", prompt: "画一只假装在认真上班的小猫。", mode: "draw" },
+  { Icon: BookOpen, label: "来个故事", prompt: "给我讲一个只有三句话的悬疑故事。", mode: "normal" },
 ] as const;
 
 const MODE_HINTS = {
@@ -117,8 +117,8 @@ function WaitState({
   return (
     <div className="chat-wait-card" role="status">
       <CarbonSignal assigned={assigned} />
-      {assigned ? "有人接下了你的问题，正在回答…" : hasWorkers ? "正在匹配值班的碳基小模型…" : "正在等待碳基小模型上线…"}
-      {!assigned && !hasWorkers && <button onClick={onGoWorker}>我去值班</button>}
+      {assigned ? "有人接下了你的问题，正在回答…" : hasWorkers ? "正在找人接题…" : "问题已排队，等一位碳基小模型上线…"}
+      {!assigned && !hasWorkers && <button onClick={onGoWorker}>换我答题</button>}
     </div>
   );
 }
@@ -226,7 +226,7 @@ function ShareDialog({
   }, [answer, question]);
 
   const create = async () => {
-    if (!preview) return;
+    if (!preview || creating) return;
     setCreating(true);
     try {
       const result = (await act("create_share", {
@@ -356,10 +356,8 @@ function ReportDialog({
 }: ReportDialogProps) {
   const [reason, setReason] = useState(blockOnly ? "不再与该模型对话" : REPORT_REASONS.answer[0]);
   const [block, setBlock] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-
   const submit = async () => {
-    setSubmitting(true);
+    onClose();
     try {
       await act("report_answer", {
         answerId: answer.id,
@@ -368,23 +366,19 @@ function ReportDialog({
         blockOnly,
       });
       notify(blockOnly ? "已屏蔽这位模型" : block ? "已提交举报并屏蔽这位模型" : "举报已提交", "ok");
-      onClose();
     } catch {
       swallowHandledError();
-    } finally {
-      setSubmitting(false);
     }
   };
 
   return (
-    <Modal open title={blockOnly ? "屏蔽这位模型？" : "举报回答"} onClose={onClose} dismissible={!submitting}>
+    <Modal open title={blockOnly ? "屏蔽这位模型？" : "举报回答"} onClose={onClose}>
         <p>{blockOnly ? "屏蔽后，这位模型将不再回答你的问题。可以在设置里解除屏蔽。" : "问题：" + truncate(question.text, 48)}</p>
         {!blockOnly && (
           <div className="field">
             <label htmlFor="report-reason">举报原因</label>
             <select
               id="report-reason"
-              disabled={submitting}
               className="select"
               value={reason}
               onChange={(event) => setReason(event.target.value)}
@@ -399,19 +393,16 @@ function ReportDialog({
           <input
             type="checkbox"
             checked={block}
-            disabled={submitting}
             onChange={(event) => setBlock(event.target.checked)}
           />
           <span>同时屏蔽这位模型</span>
         </label>}
         <div className="modal-actions">
-          <button className="ghost-btn" disabled={submitting} onClick={onClose}>取消</button>
+          <button className="ghost-btn" onClick={onClose}>取消</button>
           <button
             className="pill-btn danger"
-            disabled={submitting}
             onClick={() => void submit()}
           >
-            {submitting && <Loader2 size={15} className="spin" />}
             {blockOnly ? "确认屏蔽" : "提交举报"}
           </button>
         </div>
@@ -424,25 +415,25 @@ export function ChatView({
   act,
   onGoWorker,
   onOpenTokens,
-  onOpenProjects,
+  onStartProject,
   notify,
-  targetQuestion,
-  selectedRoom,
-  onRoomStarted,
+  session,
+  pending,
 }: ChatViewProps) {
   const reduce = useReducedMotion();
-  const [mode, setMode] = useState<Mode>("normal");
-  const [level, setLevel] = useState(3);
-  const [text, setText] = useState("");
+  const { roomId: selectedRoom, questionId: targetQuestion, draft, sending, failed, edit } = session;
+  const { mode, text, level } = draft;
+  const setMode = (mode: Mode) => edit({ mode });
+  const setText = (text: string) => edit({ text });
+  const setLevel = (level: number) => edit({ level });
   const [panel, setPanel] = useState<"mode" | "level" | null>(null);
-  const [sending, setSending] = useState(false);
-  const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const creatingProject = pending.some((change) => change.action === "create_project");
   type Target = { question: QuestionRecord; answer: AnswerRecord };
   const [reportTarget, setReportTarget] = useState<(Target & { blockOnly: boolean }) | null>(null);
   const [shareTarget, setShareTarget] = useState<Target | null>(null);
   const [projectTarget, setProjectTarget] = useState<Target | null>(null);
   const [revealOpen, setRevealOpen] = useState(false);
-  const [adultPrompt, setAdultPrompt] = useState<string | null>(null);
+  const [adultPrompt, setAdultPrompt] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -500,84 +491,49 @@ export function ChatView({
     return () => observer.disconnect();
   }, [text]);
 
-  async function submitQuestion(confirmed?: string) {
-    const cleanText = confirmed ?? text.trim();
-    if (sending || !cleanText) return;
+  function submitQuestion(confirmAdult = false) {
+    if (sending || !text.trim()) return;
     if (state.device.credits < modeConfig.cost) {
       setRevealOpen(true);
       return;
     }
-    if (modeConfig.adult && !state.device.adult && !confirmed) {
-      setAdultPrompt(cleanText);
+    if (modeConfig.adult && !state.device.adult && !confirmAdult) {
+      setAdultPrompt(true);
       return;
     }
-    setSending(true);
-    try {
-      const result = await act("ask", {
-        text: cleanText, mode, level,
-        newRoom: !selectedRoom,
-        roomId: selectedRoom,
-        context: visibleQuestions.filter((q) => q.answer).slice(-3).map((q) => q.id),
-      }) as { roomId: string };
-      setText("");
-      followEnd.current = true;
-      if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-      onRoomStarted(result.roomId);
-      textareaRef.current?.focus({ preventScroll: true });
-    } catch {
-      // Keep the question in the composer when sending fails.
-    } finally {
-      setSending(false);
-    }
+    setAdultPrompt(false);
+    followEnd.current = true;
+    const context = visibleQuestions.filter((q) => q.answer).slice(-3).map((q) => q.id);
+    void session.send(act, context, confirmAdult);
+    textareaRef.current?.focus({ preventScroll: true });
   }
 
-  const runAction = async (
-    action: string,
-    payload: Record<string, unknown>,
-    success?: string,
-  ) => {
-    if (pendingAction) return;
-    setPendingAction(action);
-    try {
-      const data = await act(action, payload);
-      if (success) notify(success);
-      return data;
-    } catch {
-      return;
-    } finally {
-      setPendingAction(null);
-    }
-  };
+  const handleRate = useCallback((answer: AnswerRecord, value: "up" | "down" | "none") => {
+    void act("rate", { answerId: answer.id, value }).catch(swallowHandledError);
+  }, [act]);
 
-  const handleRate = (answer: AnswerRecord, value: "up" | "down" | "none") => {
-    void runAction("rate", { answerId: answer.id, value });
-  };
-
-  const handleSuper = (answer: AnswerRecord) => {
+  const handleSuper = useCallback((answer: AnswerRecord) => {
     if (state.device.credits < PRICES.superLike) return setRevealOpen(true);
-    void runAction("super", { answerId: answer.id }, "已送出超级赞");
-  };
+    void act("super", { answerId: answer.id }).catch(swallowHandledError);
+  }, [act, state.device.credits]);
 
-  const handleProject = async (question: QuestionRecord, answer: AnswerRecord) => {
-    const data = await runAction("create_project", {
-      questionId: question.id,
-      answerId: answer.id,
-      title: truncate(question.text, 24),
-    }) as { project_id: string } | undefined;
-    if (data) {
-      setProjectTarget(null);
-      onOpenProjects(data.project_id);
-    }
-  };
-
-  const handleCopy = async (content: string) => {
+  const handleProject = useCallback((question: QuestionRecord, answer: AnswerRecord) => {
+    setProjectTarget({ question, answer });
+  }, []);
+  const handleShare = useCallback((question: QuestionRecord, answer: AnswerRecord) => {
+    setShareTarget({ question, answer });
+  }, []);
+  const handleReport = useCallback((question: QuestionRecord, answer: AnswerRecord, blockOnly = false) => {
+    setReportTarget({ question, answer, blockOnly });
+  }, []);
+  const handleCopy = useCallback(async (content: string) => {
     try {
       await navigator.clipboard.writeText(content);
       notify("回答已复制");
     } catch {
       notify("复制失败，请手动选择文本", "error");
     }
-  };
+  }, [notify]);
 
   const randomPrompt = () => {
     const pool = PROMPTS[mode].filter((prompt) => prompt !== text);
@@ -586,23 +542,7 @@ export function ChatView({
   };
 
   const modeButton = useRef<HTMLButtonElement>(null);
-  const levelButton = useRef<HTMLButtonElement>(null);
   const closePanel = useCallback(() => setPanel(null), []);
-  const [confirming, setConfirming] = useState(false);
-
-  const confirmAdult = async () => {
-    if (confirming) return;
-    setConfirming(true);
-    try {
-      await act("set_adult");
-      setAdultPrompt(null);
-      if (adultPrompt) await submitQuestion(adultPrompt);
-    } catch {
-      swallowHandledError();
-    } finally {
-      setConfirming(false);
-    }
-  };
 
   return (
     <main className={cn("chat-view", !hasTurns && "chat-view-empty")}>
@@ -616,21 +556,22 @@ export function ChatView({
           }}>
           <div className="message-list chat-inner" ref={listRef} role="log" aria-label="对话记录">
             {visibleQuestions.map((question) => (
-              <div className="chat-turn-group" key={question.id}
+              <div className="chat-turn-group" key={session.localKeys[question.id] ?? question.id}
                 ref={question.id === targetQuestion ? targetRef : undefined}>
                 <ChatMessage
                   question={question}
                   reveal={!settledAnswerIds.has(question.id)}
-                  busy={pendingAction !== null}
+                  busy={pending.some((change) => change.action === "super" && change.payload.answerId === question.answer?.id)}
                   onRate={handleRate}
                   onSuper={handleSuper}
-                  onReport={(question, answer, blockOnly) =>
-                    setReportTarget({ question, answer, blockOnly: Boolean(blockOnly) })}
-                  onProject={(question, answer) => setProjectTarget({ question, answer })}
-                  onShare={(question, answer) => setShareTarget({ question, answer })}
-                  onCopy={(content) => void handleCopy(content)}
+                  onReport={handleReport}
+                  onProject={handleProject}
+                  onShare={handleShare}
+                  onCopy={handleCopy}
                 />
-                {!question.answer && question.status !== "expired" && (
+                {question.id.startsWith("sending:") ? (
+                  <span className="sending-line" role="status">正在发送…</span>
+                ) : !question.answer && question.status !== "expired" && (
                   <RiseIn distance={10}>
                     <WaitState question={question} hasWorkers={hasWorkers} onGoWorker={onGoWorker} />
                   </RiseIn>
@@ -643,7 +584,7 @@ export function ChatView({
                       setText(question.text);
                       textareaRef.current?.focus();
                     }}><RotateCcw size={14} /> 重新编辑</button>
-                    <button className="ghost-btn small" onClick={onGoWorker}>去值班</button>
+                    <button className="ghost-btn small" onClick={onGoWorker}>我来答</button>
                   </div>
                 )}
               </div>
@@ -656,7 +597,10 @@ export function ChatView({
         {!hasTurns && (
           <motion.div className="chat-welcome" initial={reduce ? false : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }} transition={pageTransition}>
-            <h1>今天想问人类什么？</h1>
+            <h1>今天想问<span className="human-note">人类<svg aria-hidden viewBox="0 0 68 10">
+              <motion.path d="M2 7 Q27 -1 66 4" initial={{ pathLength: reduce ? 1 : 0 }}
+                animate={{ pathLength: 1 }} transition={{ duration: .5, delay: .18 }} />
+            </svg></span>什么？</h1>
           </motion.div>
         )}
         {showLatest && hasTurns && (
@@ -666,6 +610,11 @@ export function ChatView({
               if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
             }}><ArrowDown size={18} /></button>
         )}
+        {failed && (
+          <button className="failed-draft" type="button" onClick={session.recover}>
+            <RotateCcw size={14} /> <span className="truncate">恢复未发送的草稿「{failed.text}」</span>
+          </button>
+        )}
         <motion.div className="composer-box" layout={reduce ? false : "position"}
           layoutDependency={hasTurns} transition={{ layout: SPRING.snappy }}>
           <textarea
@@ -673,7 +622,6 @@ export function ChatView({
             value={text}
             maxLength={200}
             rows={1}
-            readOnly={sending}
             placeholder={mode === "normal" ? (hasTurns ? "继续提问" : "问问另一位碳基小模型") : MODE_HINTS[mode]}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
@@ -685,7 +633,7 @@ export function ChatView({
             aria-label="输入问题"
           />
           <div className="composer-tools">
-            <button className={cn("mode-picker-btn", mode !== "normal" && "labeled")} ref={modeButton} disabled={sending}
+            <button className={cn("mode-picker-btn", mode !== "normal" && "labeled")} ref={modeButton}
               onClick={() => setPanel(panel === "mode" ? null : "mode")}
               aria-label="选择输出模式" aria-expanded={panel === "mode"} title="选择回答方式">
               {mode === "normal" ? (
@@ -694,17 +642,12 @@ export function ChatView({
                 </motion.span>
               ) : <><ModeIcon size={17} />{modeConfig.shortLabel}</>}
             </button>
-            <button className="thinking-trigger" ref={levelButton} disabled={sending}
-              onClick={() => setPanel(panel === "level" ? null : "level")}
-              aria-label="调整算力档位" aria-expanded={panel === "level"} title="调整回答时间">
-              <Brain size={17} />
-              <motion.span key={level} initial={reduce ? false : { opacity: 0, y: 3 }}
-                animate={{ opacity: 1, y: 0 }}>{THINKING_LABELS[level - 1]}</motion.span>
-              <ChevronDown size={13} />
-            </button>
+            <ThinkingControl level={level} mode={mode} open={panel === "level"}
+              onChange={setLevel} onToggle={() => setPanel(panel === "level" ? null : "level")}
+              onClose={closePanel} />
             <span className="composer-spacer" />
             {text.length >= 160 && <span className="composer-count">{text.length}/200</span>}
-            <button className="icon-btn" onClick={randomPrompt} disabled={sending}
+            <button className="icon-btn" onClick={randomPrompt}
               aria-label="随机来一题" title="随机来一题"><Dices size={19} /></button>
             <motion.button className="send-btn" disabled={sending || !text.trim()} onClick={() => void submitQuestion()}
               whileTap={reduce ? undefined : { scale: .91 }} transition={SPRING.snappy}
@@ -764,50 +707,35 @@ export function ChatView({
           </button>
         </AnchoredPanel>
       )}
-      {panel === "level" && (
-        <AnchoredPanel anchor={levelButton} label="算力档位" close={closePanel}>
-          <div className="chat-panel-head">算力档位 · 不额外扣费</div>
-          {THINKING_LABELS.map((label, index) => (
-            <button className="mode-option budget-option" key={label} aria-pressed={level === index + 1}
-              onClick={() => {
-                setLevel(index + 1);
-                closePanel();
-                textareaRef.current?.focus();
-              }}>
-              <span>{label}</span>
-              <span className="mode-price">回答时间 {modeConfig.seconds[index]} 秒</span>
-              {level === index + 1 && <Check size={16} />}
-            </button>
-          ))}
-        </AnchoredPanel>
-      )}
 
       {reportTarget && <ReportDialog {...reportTarget} onClose={() => setReportTarget(null)} act={act} notify={notify} />}
       {shareTarget && <ShareDialog {...shareTarget} onClose={() => setShareTarget(null)} act={act} notify={notify} />}
 
-      <Modal open={!!projectTarget} title="建立长期项目？" onClose={() => setProjectTarget(null)} dismissible={!pendingAction}>
+      <Modal open={!!projectTarget} title="建立长期项目？" onClose={() => setProjectTarget(null)} dismissible={!creatingProject}>
         <p>与这位碳基小模型继续对话。新建项目需要 {PRICES.createProject} 算力。</p>
         <div className="modal-actions">
-          <button className="ghost-btn" disabled={!!pendingAction} onClick={() => setProjectTarget(null)}>取消</button>
-          <button className="pill-btn" disabled={!!pendingAction} onClick={() => {
-            if (projectTarget) void handleProject(projectTarget.question, projectTarget.answer);
-          }}>{pendingAction ? "正在建立…" : "继续"}</button>
+          <button className="ghost-btn" disabled={creatingProject} onClick={() => setProjectTarget(null)}>取消</button>
+          <button className="pill-btn" disabled={creatingProject} onClick={() => {
+            if (!projectTarget || creatingProject) return;
+            const { question, answer } = projectTarget;
+            onStartProject(answer.id, question.id, truncate(question.text, 24));
+          }}>{creatingProject ? "正在建立…" : "继续"}</button>
         </div>
       </Modal>
 
       <Modal open={revealOpen} title="可用算力不足" onClose={() => setRevealOpen(false)}>
-        <p>当前还剩 {state.device.credits} 算力。你可以去值班，回答问题赚取算力。</p>
+        <p>当前还剩 {state.device.credits} 算力。回答别人的问题，就能赚到算力。</p>
         <div className="modal-actions">
           <button className="ghost-btn" onClick={onOpenTokens}>查看算力</button>
-          <button className="pill-btn" onClick={onGoWorker}>去值班</button>
+          <button className="pill-btn" onClick={onGoWorker}>我来答</button>
         </div>
       </Modal>
-      <Modal open={!!adultPrompt} title="确认已满 18 周岁" onClose={() => setAdultPrompt(null)} dismissible={!confirming}>
+      <Modal open={!!adultPrompt} title="确认已满 18 周岁" onClose={() => setAdultPrompt(false)}>
         <p>图片和语音模式仅限成年人使用。请确认你已满 18 周岁，并同意不发送色情、暴力或违法内容。</p>
         <div className="modal-actions">
-          <button className="ghost-btn" disabled={confirming} onClick={() => setAdultPrompt(null)}>取消</button>
-          <button className="pill-btn" disabled={confirming} onClick={() => void confirmAdult()}>
-            {confirming ? "正在确认…" : "确认并发送"}
+          <button className="ghost-btn" onClick={() => setAdultPrompt(false)}>取消</button>
+          <button className="pill-btn" onClick={() => submitQuestion(true)}>
+            确认并发送
           </button>
         </div>
       </Modal>

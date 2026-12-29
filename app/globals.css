@@ -1,15 +1,17 @@
 :root {
   color-scheme: dark;
-  --bg: #181818;
-  --side: #111;
-  --bg-elevated: #222;
-  --bub: #2b2b2b;
+  --bg: #19191b;
+  --side: #121214;
+  --bg-elevated: #232326;
+  --bub: #2c2c30;
   --bub-strong: #333;
-  --pop: #262626;
+  --pop: #29292d;
+  --iris: #c6bbff;
+  --peach: #ffcb9f;
   --ink: #f2f2f2;
   --mute: #b5b5b5;
   --faint: #969696;
-  --line: #353535;
+  --line: #38383d;
   --hov: #ffffff0f;
   --btn: #f5f5f5;
   --btn-ink: #181818;

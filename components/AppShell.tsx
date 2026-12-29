@@ -4,10 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  ArrowLeft, Bell, ChevronDown, Folder, Headphones, Menu, MessageSquareText,
-  Minimize2, PanelLeftClose, PanelLeftOpen, Search, Settings, SquarePen, Trophy, Zap,
+  ArrowLeft, Bell, Menu, Minimize2, PanelLeftOpen, SquarePen, Zap,
 } from "lucide-react";
 import { ChatView } from "./ChatView";
+import { useActions } from "./useActions";
+import { useChatSession } from "./useChatSession";
+import { useProjectDrafts } from "./ProjectsView";
 import { WorkerView } from "./WorkerView";
 import {
   NotificationsView,
@@ -19,9 +21,10 @@ import {
 } from "./SecondaryViews";
 import { MyAnswersView } from "./MyAnswersView";
 import { DialogSurface, Modal, ToastStack, type ToastItem } from "./Ui";
-import { PageFade, PopIn, Selection } from "./Motion";
+import { PageFade, PopIn } from "./Motion";
+import { Navigation, RoleSwitch, type Role } from "./Navigation";
 import { SPRING } from "@/lib/motion";
-import { EVOLUTION_TITLES, NAV_LABELS, PRICES, PRODUCT_NAME } from "@/lib/config";
+import { PRICES, PRODUCT_NAME } from "@/lib/config";
 import { deviceTopic, QUEUE_TOPIC } from "@/lib/realtime-topics";
 import { refreshInterval } from "@/lib/refresh-policy";
 import { getBrowserSupabase } from "@/lib/supabase/browser";
@@ -29,10 +32,6 @@ import type { AppState, ViewName } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import "./shell.css";
 
-type Act = (
-  action: string,
-  payload?: Record<string, unknown>,
-) => Promise<unknown>;
 type Notify = (message: string, type?: "ok" | "error") => void;
 type Gate = "age" | "rules" | null;
 
@@ -61,13 +60,11 @@ function playJobChime() {
   }
 }
 
-const NAV_ITEMS = [
-  { view: "search", icon: Search, label: "搜索" },
-  { view: "ans", icon: Headphones, label: NAV_LABELS.ans },
-  { view: "history", icon: MessageSquareText, label: NAV_LABELS.history },
-  { view: "projects", icon: Folder, label: NAV_LABELS.projects },
-  { view: "ranking", icon: Trophy, label: NAV_LABELS.ranking },
-] as const;
+function viewRole(view: ViewName, fallback: Role): Role {
+  if (view === "ask" || view === "projects") return "ask";
+  if (view === "ans" || view === "ranking" || view === "history" || view === "commissions") return "ans";
+  return fallback;
+}
 
 function isView(value: string): value is ViewName {
   return [
@@ -75,6 +72,7 @@ function isView(value: string): value is ViewName {
     "ans",
     "history",
     "projects",
+    "commissions",
     "ranking",
     "notifications",
     "search",
@@ -84,8 +82,11 @@ function isView(value: string): value is ViewName {
 }
 
 export function AppShell() {
-  const [state, setState] = useState<AppState | null>(null);
+  const [snapshot, setSnapshot] = useState<AppState | null>(null);
+  const revisionRef = useRef(0);
+  const writesRef = useRef(0);
   const [view, setView] = useState<ViewName>("ask");
+  const [role, setRole] = useState<Role>("ask");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -97,7 +98,10 @@ export function AppShell() {
   const [initialName, setInitialName] = useState("");
   const [savingName, setSavingName] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
-  const [chatSession, setChatSession] = useState<{ key: number; roomId: string | null; questionId?: string }>({ key: 0, roomId: null });
+  const chatSession = useChatSession();
+  const projectDrafts = useProjectDrafts();
+  const { setDrafts, setUnsent, setModes } = projectDrafts;
+  const { select, reset } = chatSession;
   const [projectTarget, setProjectTarget] = useState<string | null>(null);
   const [revealOpen, setRevealOpen] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
@@ -125,11 +129,16 @@ export function AppShell() {
 
   const applyState = useCallback((next: AppState) => {
     if (stateRef.current && stateRef.current.device.id !== next.device.id) {
-      setChatSession((current) => ({ key: current.key + 1, roomId: null }));
+      reset();
+      setDrafts({});
+      setUnsent({});
+      setModes({});
+      setProjectTarget(null);
+      setNotificationTarget(null);
       setInitialName("");
     }
     stateRef.current = next;
-    setState(next);
+    setSnapshot(next);
     setFatal(null);
 
     const currentJob = next.worker.current_question;
@@ -143,7 +152,7 @@ export function AppShell() {
       setDrawerOpen(false);
       if (typeof Notification !== "undefined" && Notification.permission === "granted") {
         try {
-          new Notification(PRODUCT_NAME, { body: "有人在等你的回答，点开值班窗口看看吧。" });
+          new Notification(PRODUCT_NAME, { body: "来题啦！有人在等你的回答。" });
         } catch {
           // Some mobile browsers only allow service worker notifications.
         }
@@ -156,22 +165,25 @@ export function AppShell() {
         navigator.vibrate([120, 70, 120]);
       }
     }
-  }, []);
+  }, [reset, setDrafts, setUnsent, setModes]);
 
-  // Wait for one trailing read when a write finishes during an in-flight read.
+  // Discard any read that started before a write. The final write schedules reconciliation.
   const refresh = useCallback((): Promise<void> => {
     async function readState() {
+      const version = revisionRef.current;
       try {
+        if (writesRef.current) return;
         const response = await fetch("/api/state", { cache: "no-store", signal: AbortSignal.timeout(20000) });
         const data = (await response.json()) as AppState | { error?: string };
         if (!response.ok || "error" in data) throw new Error("读取状态失败");
-        applyState(data as AppState);
+        if (version === revisionRef.current) applyState(data as AppState);
       } catch {
         if (!stateRef.current) setFatal("请检查网络连接后重试。");
       } finally {
         refreshFlightRef.current = null;
       }
     }
+    if (writesRef.current) return Promise.resolve();
     if (refreshPendingRef.current) return refreshPendingRef.current;
     if (!refreshFlightRef.current) {
       refreshFlightRef.current = readState();
@@ -179,6 +191,7 @@ export function AppShell() {
     }
     refreshPendingRef.current = refreshFlightRef.current.then(() => {
       refreshPendingRef.current = null;
+      if (writesRef.current || document.hidden) return;
       refreshFlightRef.current = readState();
       return refreshFlightRef.current;
     });
@@ -200,6 +213,7 @@ export function AppShell() {
     };
   }, [refresh]);
 
+  const { state, act, pending } = useActions({ snapshot, setSnapshot, notify, refresh, revisionRef, writesRef });
   const deviceId = state?.device.id;
   const workerOnline = Boolean(state?.worker.online);
   const workerAvailable = workerOnline && !state?.worker.current_question;
@@ -277,13 +291,9 @@ export function AppShell() {
   useEffect(() => {
     const syncHash = () => {
       const hash = window.location.hash.replace("#", "");
-      if (isView(hash)) {
-        setView(hash);
-      } else if (!hash) {
-        setView("ask");
-      } else if (hash === "ai-start") {
-        setView("ans");
-      }
+      const next = hash === "ai-start" ? "ans" : isView(hash) ? hash : "ask";
+      setRole((role) => viewRole(next, role));
+      setView(next);
     };
     const syncGate = window.setTimeout(() => {
       syncHash();
@@ -305,7 +315,7 @@ export function AppShell() {
   }, []);
 
   const needsName = Boolean(state && gatesReady && !gate && !state.device.display_name && !nameDismissed);
-  const revealEligible = Boolean(gatesReady && !gate && !needsName && !taskOpen && state && !state.device.revealed &&
+  const revealEligible = Boolean(!pending.length && gatesReady && !gate && !needsName && !taskOpen && state && !state.device.revealed &&
     state.device.credits === 0 && (state.device.stats_answered > 0 ||
       state.questions.some((question) => question.answer)));
 
@@ -333,43 +343,18 @@ export function AppShell() {
     }
   }, []);
 
-  const act = useCallback<Act>(
-    async (action, payload = {}) => {
-      try {
-        const response = await fetch("/api/action", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action, payload }),
-        });
-        const data = (await response.json()) as {
-          ok?: boolean;
-          data?: unknown;
-          error?: string;
-        };
-        if (!response.ok || !data.ok) {
-          throw new Error(data.error || "操作失败，请稍后再试");
-        }
-        if (!["ranking", "create_share"].includes(action)) await refresh();
-        return data.data;
-      } catch (error) {
-        notify(error instanceof TypeError ? "网络连接失败，请检查网络" :
-          error instanceof Error ? error.message : "操作失败，请稍后再试", "error");
-        throw error;
-      }
-    },
-    [notify, refresh],
-  );
-
   const go = useCallback((next: ViewName) => {
+    setProjectTarget(null);
+    setRole((role) => viewRole(next, role));
     setView(next);
     setDrawerOpen(false);
     window.history.replaceState(null, "", next === "ask" ? window.location.pathname : `#${next}`);
   }, []);
 
   const openChat = useCallback((roomId: string | null, questionId?: string) => {
-    setChatSession((current) => ({ key: current.key + 1, roomId, questionId }));
+    select(roomId, questionId);
     go("ask");
-  }, [go]);
+  }, [go, select]);
 
   useEffect(() => {
     const desktop = window.matchMedia("(min-width: 900px)");
@@ -402,13 +387,23 @@ export function AppShell() {
     };
   }, [go]);
 
-  const openProjects = useCallback(
-    (id?: string) => {
-      setProjectTarget(id ?? null);
-      go("projects");
-    },
-    [go],
-  );
+  const openProjects = (id: string) => {
+    const project = state?.projects.find((item) => item.id === id);
+    go(project?.role === "worker" ? "commissions" : "projects");
+    setProjectTarget(id);
+  };
+
+  const startProject = async (answerId: string, questionId: string, title: string) => {
+    const localId = "creating:" + answerId;
+    go("projects");
+    setProjectTarget(localId);
+    try {
+      const receipt = await act("create_project", { localId, questionId, answerId, title }) as { project_id: string };
+      setProjectTarget((current) => current === localId ? receipt.project_id : current);
+    } catch {
+      setProjectTarget((current) => current === localId ? null : current);
+    }
+  };
 
   const beginAge = () => {
     if (!ageChecked) return;
@@ -467,83 +462,19 @@ export function AppShell() {
   }
 
   const unread = state.notifications.filter((item) => !item.read_at).length;
-  const deviceName = state.device.display_name || "匿名用户";
   const currentJob = state.worker.current_question;
-  const rooms = Array.from(
-    [...state.questions]
-      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
-      .reduce((map, question) => {
-        const existing = map.get(question.room_id);
-        map.set(question.room_id, {
-          id: question.room_id,
-          title: existing?.title ?? question.text,
-          updated: question.created_at,
-        });
-        return map;
-      }, new Map<string, { id: string; title: string; updated: string }>())
-      .values(),
-  ).sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
-  const showTask = Boolean(currentJob && taskOpen && !gate && !needsName);
+  const handingIn = pending.some((change) =>
+    change.action === "answer" || change.action === "skip_job" || change.action === "report_question" ||
+    (change.action === "toggle_worker" && !change.payload.online && currentJob));
+  const showTask = Boolean(currentJob && taskOpen && !gate && !needsName && !handingIn);
   const sidebar = (
-    <aside className="drawer" aria-label="主导航">
-      <div className="drawer-brand">
-        <button className="drawer-wordmark" onClick={() => go("ask")}>{PRODUCT_NAME}</button>
-        <button className="icon-btn" onClick={() => drawerOpen ? setDrawerOpen(false) : setSidebarCollapsed(true)}
-          aria-label="收起侧栏" title="收起侧栏">
-          <PanelLeftClose size={18} />
-        </button>
-      </div>
-      <motion.div layoutScroll className="drawer-scroll">
-        <nav aria-label="功能">
-          <button className={cn("drawer-item", view === "ask" && !chatSession.roomId && "active")}
-            onClick={() => openChat(null)}>
-            {view === "ask" && !chatSession.roomId && <Selection group="sidebar-nav" />}
-            <SquarePen size={18} /> 新对话
-          </button>
-          {NAV_ITEMS.map(({ view: target, icon: Icon, label }) => (
-            <button key={target}
-              className={cn("drawer-item", view === target && "active")}
-              aria-current={view === target ? "page" : undefined}
-              onClick={() => go(target)}>
-              {view === target && <Selection group="sidebar-nav" />}
-              <Icon size={18} />
-              {label}
-              {target === "search" && <kbd>Ctrl K</kbd>}
-              {target === "ans" && workerOnline && <i className="status-dot live" aria-label="值班中" />}
-            </button>
-          ))}
-        </nav>
-        <details className="recent-list" open>
-          <summary>最近对话 <ChevronDown size={14} /></summary>
-          {rooms.length === 0 && <p className="sidebar-empty">暂无对话</p>}
-          {rooms.map((room) => {
-            const current = view === "ask" && chatSession.roomId === room.id;
-            return (
-              <button key={room.id} className={cn("drawer-item sidebar-room", current && "active")}
-                aria-current={current ? "page" : undefined}
-                onClick={() => openChat(room.id)} title={room.title}>
-                {current && <Selection group="sidebar-nav" />}
-                <span className="truncate">{room.title}</span>
-              </button>
-            );
-          })}
-        </details>
-      </motion.div>
-      <footer className="drawer-footer">
-        <button className="drawer-user" onClick={() => go("settings")} aria-label="设置" title="设置">
-          <span className="drawer-identity">
-            <span className="truncate">{deviceName}</span>
-            <small>碳基小模型 · {EVOLUTION_TITLES[state.device.model_color]}</small>
-          </span>
-          <Settings size={18} />
-        </button>
-        <Link href="/terms">使用条款与隐私</Link>
-      </footer>
-    </aside>
+    <Navigation state={state} roomId={chatSession.roomId} role={role} view={view} go={go}
+      openChat={openChat} openProjects={openProjects} mobile={drawerOpen}
+      close={() => drawerOpen ? setDrawerOpen(false) : setSidebarCollapsed(true)} />
   );
 
   return (
-    <div className={cn("app-shell", sidebarCollapsed && "sidebar-collapsed")} data-theme="dark">
+    <div className={cn("app-shell", sidebarCollapsed && "sidebar-collapsed")} data-theme="dark" data-role={role}>
       <div className="desktop-sidebar">{!drawerOpen && sidebar}</div>
       {drawerOpen && (
         <DialogSurface className="mobile-navigation" title="主导航" open onClose={() => setDrawerOpen(false)}>
@@ -560,19 +491,22 @@ export function AppShell() {
           <Menu size={21} className="mobile-only" />
           <PanelLeftOpen size={19} className="desktop-only" />
         </button>
-        {view === "ask" ? (
-          <>
-            <span className="compact-wordmark">{PRODUCT_NAME}</span>
-            {chatSession.roomId && <button className="icon-btn quick-chat" onClick={() => openChat(null)} aria-label="新对话" title="新对话"><SquarePen size={18} /></button>}
-          </>
-        ) : (
-          <button className="back-to-chat" onClick={() => go("ask")}><ArrowLeft size={17} /> 返回对话</button>
+        <RoleSwitch role={role} go={go} compact />
+        {view !== role && (
+          <button className="back-to-chat" onClick={() => go(role)}>
+            <ArrowLeft size={17} /> {role === "ask" ? "返回对话" : "返回工位"}
+          </button>
+        )}
+        {view === "ask" && chatSession.roomId && (
+          <button className="icon-btn quick-chat" onClick={() => openChat(null)} aria-label="新对话" title="新对话">
+            <SquarePen size={18} />
+          </button>
         )}
         <span className="header-spacer" />
-        {workerOnline && (
-          <button className="worker-status-pill" onClick={() => currentJob ? setTaskOpen(true) : go("ans")}>
+        {(workerOnline || handingIn) && (
+          <button className="worker-status-pill" disabled={handingIn} onClick={() => currentJob ? setTaskOpen(true) : go("ans")}>
             <i className="status-dot live" />
-            {currentJob ? "继续回答" : "值班中"}
+            {handingIn ? "同步中" : currentJob ? "继续回答" : "上班中"}
           </button>
         )}
         <button className="icon-btn notice-button" title="通知" aria-label={unread ? "通知，" + unread + " 条未读" : "通知"}
@@ -591,26 +525,24 @@ export function AppShell() {
         </button>
       </header>
       <div className="app-main">
-        <AnimatePresence mode="wait" initial={false}>
         <PageFade key={view}>
         {view === "ask" && (
           <ChatView
             key={chatSession.key}
-            selectedRoom={chatSession.roomId}
-            targetQuestion={chatSession.questionId}
-            onRoomStarted={(roomId) => setChatSession((current) =>
-              current.key === chatSession.key ? { key: current.key, roomId } : current)}
+            session={chatSession}
+            pending={pending}
             state={state}
             act={act}
             onGoWorker={() => go("ans")}
             onOpenTokens={() => go("tokens")}
-            onOpenProjects={openProjects}
+            onStartProject={startProject}
             notify={notify}
           />
         )}
         {view === "ans" && (
           <WorkerView
             onOpenTask={() => setTaskOpen(true)}
+            handingIn={handingIn}
             state={state}
             act={act}
             refresh={refresh}
@@ -620,6 +552,7 @@ export function AppShell() {
         )}
         {(view === "history" ||
           view === "projects" ||
+          view === "commissions" ||
           view === "ranking" ||
           view === "notifications" ||
           view === "search" ||
@@ -627,16 +560,18 @@ export function AppShell() {
           view === "tokens") && (
           <div className="view-scroll" key={state.device.id}>
             {view === "history" && (
-              <MyAnswersView key={state.device.id} deviceId={state.device.id} />
+              <MyAnswersView key={state.device.id} deviceId={state.device.id} answered={state.device.stats_answered} />
             )}
-            {view === "projects" && (
+            {(view === "projects" || view === "commissions") && (
               <ProjectsView
+                store={projectDrafts}
+                role={view === "projects" ? "owner" : "worker"}
                 state={state}
                 act={act}
                 refresh={refresh}
                 notify={notify}
-                initialId={projectTarget}
-                onConsumed={() => setProjectTarget(null)}
+                selected={projectTarget}
+                onSelect={setProjectTarget}
               />
             )}
             {view === "ranking" && <RankingView state={state} act={act} />}
@@ -674,15 +609,14 @@ export function AppShell() {
           </div>
         )}
         </PageFade>
-        </AnimatePresence>
       </div>
 
       {currentJob && (
         <DialogSurface open={showTask} onClose={() => setTaskOpen(false)}
-          title="碳基小模型值班" className="task-window-backdrop">
+          title="碳基小模型答题" className="task-window-backdrop">
           <PopIn className="task-window">
             <header className="task-window-header">
-              <strong tabIndex={-1}>值班回答</strong>
+              <strong tabIndex={-1}>来题啦！</strong>
               <button type="button" className="icon-btn" onClick={() => setTaskOpen(false)}
                 aria-label="收起回答窗口" title="收起回答窗口">
                 <Minimize2 size={17} />
@@ -697,7 +631,7 @@ export function AppShell() {
 
       <Modal open={gate === "age"} title={`欢迎来到${PRODUCT_NAME}`}
         onClose={() => undefined} dismissible={false} className="gate-modal">
-        <p>在这里，每个人都是「碳基小模型」。你可以向真人提问，也可以值班，亲自回答。</p>
+        <p>这里的「碳基小模型」都是和你一样的真人。选「我来问」找人聊聊，选「我来答」就能上班赚算力。</p>
         <label className="check-row">
           <input type="checkbox" checked={ageChecked} onChange={(event) => setAgeChecked(event.target.checked)} />
           <span>我已满 13 周岁，并同意<Link href="/terms" target="_blank" rel="noreferrer">《使用条款与隐私政策》</Link></span>
@@ -737,10 +671,10 @@ export function AppShell() {
 
       <Modal open={revealOpen && !showTask && !needsName && !gate} onClose={() => setRevealOpen(false)}
         title="这次，换你来回答？">
-        <p>你的算力已用完。值班时回答其他人的问题，就能赚取算力继续提问。</p>
+        <p>算力用光啦。来答一道题，攒点算力再接着聊。</p>
         <div className="modal-actions">
           <button className="ghost-btn" onClick={() => setRevealOpen(false)}>知道了</button>
-          <button className="pill-btn" onClick={() => { setRevealOpen(false); go("ans"); }}>去值班</button>
+          <button className="pill-btn" onClick={() => { setRevealOpen(false); go("ans"); }}>我来答</button>
         </div>
       </Modal>
 

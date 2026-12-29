@@ -8,7 +8,7 @@ export const DUR = {
   press: 0.18,
   hover: 0.3,
   enter: 0.5,
-  page: 0.62,
+  page: 0.32,
 } as const;
 
 export const RISE = {

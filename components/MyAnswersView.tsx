@@ -91,7 +91,7 @@ function Conversation({ selected, deviceId, onBack }: {
   );
 }
 
-export function MyAnswersView({ deviceId }: { deviceId: string }) {
+export function MyAnswersView({ deviceId, answered }: { deviceId: string; answered: number }) {
   const [items, setItems] = useState<MyAnswerSummary[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [selected, setSelected] = useState<MyAnswerSummary | null>(null);
@@ -117,7 +117,7 @@ export function MyAnswersView({ deviceId }: { deviceId: string }) {
       .catch((reason) => { if (!controller.signal.aborted) setError(reason.message || "读取失败"); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [offset]);
+  }, [offset, answered]);
 
   useEffect(() => {
     if (selected || !lastSelected.current) return;
@@ -133,7 +133,7 @@ export function MyAnswersView({ deviceId }: { deviceId: string }) {
   return (
     <section className="view-page sec-page my-answers-page">
       <div hidden={!!selected}>
-        <PageIntro title="我的回答" description="回顾你值班时的回答，打开任意一条即可查看完整对话。" />
+        <PageIntro title="我的回答" description="在这里翻翻你答过的题，点开就能看完整对话。" />
         <SearchBox query={query} onChange={setQuery} placeholder={next === null ? "搜索问题或回答" : "搜索已加载的问题或回答"} />
         <div className="sec-stack">
           {filtered.map((item) => (
@@ -153,7 +153,7 @@ export function MyAnswersView({ deviceId }: { deviceId: string }) {
         </div>
         {!loading && !error && !filtered.length && <EmptyState icon={<MessageCircle size={24} />}
           title={needle ? "没有匹配的回答" : "还没有回答记录"}
-          text={needle ? "试试其他关键词。" : "值班时提交的回答会保存在这里。"} />}
+          text={needle ? "试试其他关键词。" : "去工位接一道题吧，答完就能在这里看到它。"} />}
         {loading ? <Loading>正在读取回答…</Loading> : <>
           {error && <p role="alert">{error}</p>}
           {(error || next !== null) && <button type="button" className="ghost-btn small sec-more"

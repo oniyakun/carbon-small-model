@@ -33,7 +33,7 @@ export function PageFade({
   return (
     <motion.div
       className={cn("motion-page", className)}
-      initial={reduce ? { opacity: 0 } : { opacity: 0, y: RISE.md }}
+      initial={reduce ? false : { opacity: 0.65, y: RISE.sm }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, transition: { duration: reduce ? 0 : 0.1 } }}
       transition={reduce ? { duration: 0 } : pageTransition}
