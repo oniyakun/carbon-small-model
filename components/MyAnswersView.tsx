@@ -6,6 +6,8 @@ import { MODES } from "@/lib/config";
 import type { FollowUp, MyAnswerSummary, NotificationRecord, QuestionRecord } from "@/lib/types";
 import { formatDate, getFollowUp } from "@/lib/utils";
 import { AnswerImage } from "./AnswerTools";
+import { LockedMessage, PromptMedia } from "./MessageTools";
+import { preferenceText, promptCaption } from "@/lib/messages";
 import { EmptyState, Loading, PageIntro, SearchBox, type Act } from "./SecondaryUi";
 import "./secondary.css";
 
@@ -80,18 +82,20 @@ function Conversation({ selected, deviceId, onBack, act }: {
                 {followsMine && (
                   <div className="answer-follow-up" data-target={target}>对方的后续</div>
                 )}
-                <div className="message-user">
-                  <div className="user-bubble">{turn.text}</div>
+                <div className="message-user" data-mine="false">
+                  <PromptMedia message={turn} conceal />
+                  {promptCaption(turn) && <div className="user-bubble">{promptCaption(turn)}</div>}
                   <div className="mode-chip">
-                    {MODES[turn.mode].shortLabel} · <time dateTime={turn.created_at}>{formatDate(turn.created_at)}</time>
+                    {preferenceText(turn, true)} · <time dateTime={turn.created_at}>{formatDate(turn.created_at)}</time>
                   </div>
                 </div>
-                {answer ? <div className="answer-block">
+                {answer ? <div className="answer-block" data-mine={mine}>
                   <div className="answer-meta">
                     <strong>{mine ? "我的回答" : answer.worker_name}</strong>
                     <time dateTime={answer.created_at}>{formatDate(answer.created_at)}</time>
                   </div>
                   {(answer.text || answer.speech_text) && <p className="answer-text">{answer.text || answer.speech_text}</p>}
+                  {answer.media_locked && <LockedMessage />}
                   {answer.image_url && <div className="answer-media">
                     <AnswerImage src={answer.image_url} alt="回答图片" blur={answer.blur} />
                   </div>}

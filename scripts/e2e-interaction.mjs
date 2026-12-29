@@ -1,6 +1,7 @@
 // Run against the local app. All API and Realtime traffic is intercepted.
 // Hold responses until the DOM proves that the click already took effect.
 import assert from "node:assert/strict";
+import sharp from "sharp";
 import { chromium, expect } from "@playwright/test";
 
 const base = process.env.E2E_BASE_URL || "http://localhost:3000";
@@ -8,6 +9,7 @@ const browser = await chromium.launch({
   executablePath: process.env.E2E_BROWSER || (process.platform === "win32"
     ? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" : undefined),
   headless: true,
+  args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
 });
 
 const timestamp = new Date().toISOString();
@@ -39,7 +41,7 @@ function fixture() {
 
 const errors = [];
 const pages = [];
-async function setup(width = 1280, task = false) {
+async function setup(width = 1280, task = false, realtime = null) {
   const page = await browser.newPage({
     viewport: { width, height: 800 }, serviceWorkers: "block", reducedMotion: width < 500 ? "reduce" : "no-preference",
   });
@@ -49,16 +51,31 @@ async function setup(width = 1280, task = false) {
   const state = fixture();
   if (task) {
     state.worker.online = true;
-    state.worker.current_question = { ...question, answer: null, status: "assigned",
+    state.worker.context = sampleHistory();
+    state.worker.current_question = { ...question, text: "那如果赶上下雨呢？", reply_preference: "voice", answer: null, status: "assigned",
       assigned_at: timestamp, deadline: new Date(Date.now() + 90_000).toISOString() };
   }
   const requests = [];
-  await page.addInitScript(() => {
+  await page.addInitScript((sound) => {
     localStorage.setItem("csm_age13", "1");
     localStorage.setItem("csm_rules_ok", "1");
-    localStorage.setItem("carbon-sound", "off");
+    localStorage.setItem("carbon-sound", sound ? "on" : "off");
+  }, !!realtime);
+  await page.routeWebSocket(/supabase/, socket => {
+    if (!realtime) return;
+    socket.onMessage(raw => {
+      if (typeof raw !== "string") return;
+      const data = JSON.parse(raw);
+      const [join, ref, topic, event] = Array.isArray(data) ? data : [data.join_ref, data.ref, data.topic, data.event];
+      const send = (event, payload, id = ref) => socket.send(JSON.stringify(Array.isArray(data)
+        ? [join,id,topic,event,payload] : { join_ref: join, ref: id, topic, event, payload }));
+      if (event === "phx_join") realtime.set(topic, () => send("broadcast", {
+        type: "broadcast", event: "refresh", payload: { at: Date.now() },
+      }, null));
+      if (event === "phx_leave") realtime.delete(topic);
+      send("phx_reply", { status: "ok", response: { postgres_changes: [] } });
+    });
   });
-  await page.routeWebSocket(/supabase/, () => {});
   let deferred;
   await page.route("**/api/state", (route) => {
     if (!deferred) return route.fulfill({ json: state });
@@ -72,6 +89,10 @@ async function setup(width = 1280, task = false) {
   }
   await page.route("**/api/action", async (route) => {
     const { action, payload } = route.request().postDataJSON();
+    if (action === "my_answers") return route.fulfill({ json: { ok: true,
+      data: { items: [{answer_id:"mine",question_id:"own",question_text:"周末",answer_text:"海边",mode:"normal",created_at:timestamp}], nextOffset:null } } });
+    if (action === "my_answer_conversation") return route.fulfill({ json: { ok: true,
+      data: [...sampleHistory(), {...question,id:"follow",text:"别忘了多拍几张呀。"}] } });
     if (action === "project_get") {
       const project = state.projects.find((item) => item.id === payload.projectId);
       return route.fulfill({ json: { ok: true, data: {
@@ -191,27 +212,10 @@ async function desk() {
   await expect(page.locator(".worker-status-pill")).toBeVisible();
   start.fail();
   await expect(button("开始上班！")).toBeVisible();
-  const draw = page.locator(".worker-skill").filter({hasText:"绘画"});
-  await draw.click();
-  const add = await next("toggle_worker");
-  await expect(draw).toHaveAttribute("aria-pressed", "true");
-  const voice = page.locator(".worker-skill").filter({ hasText: "语音" });
-  await voice.click();
-  await expect(voice).toHaveAttribute("aria-pressed", "true");
-  add.fail();
-  const voiceOnly = await next("toggle_worker");
-  assert.deepEqual(voiceOnly.payload.modes, ["normal", "voice"]);
-  await expect(draw).toHaveAttribute("aria-pressed", "false");
-  await expect(voice).toHaveAttribute("aria-pressed", "true");
-  voiceOnly.fail();
-  await expect(voice).toHaveAttribute("aria-pressed", "false");
-  await draw.click();
-  const saved = await next("toggle_worker");
-  state.worker.modes = ["normal", "draw"];
-  saved.succeed({ modes: state.worker.modes, online: false });
+  await expect(page.locator(".worker-skill")).toHaveCount(0);
   await button("开始上班！").click();
   const again = await next("toggle_worker");
-  assert.ok(again.payload.modes.includes("draw"));
+  assert.deepEqual(again.payload, { online: true });
   state.worker.online = true;
   again.succeed({ modes: state.worker.modes, online: true });
   await button("我来问").click();
@@ -332,8 +336,207 @@ async function projects() {
   console.log("PASS separate owner and worker lists, optimistic project messages, ratings and replies");
 }
 
+
+function sampleHistory() {
+  const prior = { ...question, id: "earlier", text: "休息的时候，你最喜欢做什么？" };
+  const own = { ...question, id: "own", text: "那周末有什么小计划？",
+    answer: { ...question.answer, id: "mine", text: "我想拎着相机，去海边等日落。", worker_device_id: "local-user", worker_name: "小宇" } };
+  return [prior, own];
+}
+
+async function side(locator, container, right) {
+  await expect(locator).toBeVisible();
+  const outer = await container.boundingBox();
+  const inner = await locator.boundingBox();
+  const offset = right ? outer.x + outer.width - inner.x - inner.width : inner.x - outer.x;
+  assert(Math.abs(offset) <= 4, "incorrect message alignment " + offset);
+}
+
+async function historyAndFeedback() {
+  const { page, button, next } = await setup();
+  await button("我来答").click();
+  await page.locator(".drawer-item").filter({hasText:"我的回答"}).click();
+  await page.locator(".my-answer-entry").click();
+  const turns = page.locator(".my-conversation .chat-turn");
+  await expect(turns).toHaveCount(3);
+  await side(turns.nth(1).locator(".user-bubble"),turns.nth(1),false);
+  await side(turns.nth(1).locator(".answer-text"),turns.nth(1),true);
+  await side(turns.nth(2).locator(".user-bubble"),turns.nth(2),false);
+  await expect(turns.first().locator(".answer-block")).toHaveAttribute("data-mine","false");
+  await button("设置").click();
+  await button("写反馈").click();
+  const submit=button("提交反馈");
+  await expect(submit).toBeDisabled();
+  await page.locator("#feedback-content").fill("测试一条反馈说明");
+  await submit.click();
+  const first = await next("complaint");
+  assert.equal(first.payload.text, "测试一条反馈说明");
+  first.fail();
+  await expect(submit).toBeEnabled();
+  await expect(page.locator("#feedback-content")).toHaveValue(first.payload.text);
+  await submit.click();
+  (await next("complaint")).succeed({complaintId:"mock"});
+  await expect(page.locator("#feedback-content")).toHaveCount(0);
+  console.log("PASS multi-worker history alignment and complaint failure recovery");
+}
+
+async function imageFile(page, button) {
+  await button("添加图片或画一张").last().click();
+  const picker = page.getByLabel("拍摄或选择图片",{exact:true});
+  await picker.setInputFiles({name:"fake.png",mimeType:"image/png",buffer:Buffer.from("invalid media")});
+  await expect(page.locator(".attachment-error")).toBeVisible();
+  await expect(button("添加图片")).toBeDisabled();
+  const bytes=await sharp({create:{width:1900,height:920,channels:3,background:"#7861bc"}}).png().toBuffer();
+  await picker.setInputFiles({name:"real.png",mimeType:"image/png",buffer:bytes});
+  await button("添加图片").click();
+  await expect(page.locator(".attachment-preview img")).toBeVisible();
+}
+
+async function freeMessages() {
+  const {page, button, next, state} = await setup(390);
+  for (const width of [320,360,390,540,780,1280]) {
+    await page.setViewportSize({width,height:800});
+    const tools = page.locator(".composer-tools");
+    await expect(tools).toBeVisible();
+    const { overflow, wrap }=await tools.evaluate(el=>{
+      const rows=[...el.querySelectorAll("button")].filter(btn=>btn.offsetWidth).map(btn=>Math.round(btn.getBoundingClientRect().top));
+      return {overflow:el.scrollWidth-el.clientWidth,wrap:Math.max(...rows)-Math.min(...rows)};
+    });
+    assert(overflow<2&&wrap<10,"composer overflow at "+width+" width "+overflow+" wrap "+wrap);
+  }
+  await page.setViewportSize({width:390,height:800});
+  await page.locator(".preference-trigger").click();
+  await button("语音").click();
+  await imageFile(page,button);
+  await button("发送问题").click();
+  const sent = await next("ask");
+  assert.equal(sent.payload.preference,"voice");
+  assert.equal(sent.payload.mode,"photo");
+  assert.match(sent.payload.imageDataUrl,/^data:image\/webp/);
+  const info=await sharp(Buffer.from(sent.payload.imageDataUrl.split(",")[1],"base64")).metadata();
+  assert(info.width<=1280);
+  await expect(page.locator(".prompt-picture")).toBeVisible();
+  await expect(page.locator(".credit-pill")).toContainText("118");
+  await expect(page.locator(".preference-trigger")).toContainText("回复偏好");
+  sent.fail();
+  await expect(page.locator(".attachment-preview img")).toBeVisible();
+  await button("移除附件").click();
+  const field=page.getByLabel("输入问题");
+  await field.fill("有人吗？");
+  await button("发送问题").click();
+  const waiting=await next("ask");
+  assert.equal(waiting.payload.mode,"normal");
+  assert.equal(waiting.payload.preference,"voice");
+  const expires_at=new Date(Date.now()+2100).toISOString();
+  const q={...question,id:"queued",room_id:"waiting",answer:null,text:waiting.payload.text,
+    status:"queued",reply_preference:"voice",created_at:new Date().toISOString(),expires_at};
+  state.questions.unshift(q);
+  waiting.succeed({roomId:q.room_id,questionId:q.id,expiresAt:expires_at});
+  await expect(page.locator(".queue-note")).toBeVisible();
+  await page.route("**/api/state",route=>route.abort());
+  await expect(page.locator(".chat-expired")).toBeVisible({timeout:5000});
+  await expect(page.locator(".chat-wait-card")).toHaveCount(0);
+  await expect(button("重新编辑")).toBeVisible();
+  await button("重新编辑").click();
+  await expect(field).toHaveValue(waiting.payload.text);
+  await expect(page.locator(".preference-trigger")).toContainText("想要语音");
+  console.log("PASS 6 composer widths, compressed image-only ask, preference independence and offline queue expiry");
+}
+
+async function workerMedia() {
+  const {page, button, next} = await setup(1280,true);
+  const thread = page.locator(".task-thread");
+  await expect(thread).toBeVisible();
+  await side(thread.locator("blockquote"), thread,false);
+  await side(thread.locator('.task-thread-answer[data-mine="true"] p'),thread,true);
+  await expect(page.locator(".task-mode")).toContainText("对方想收到语音回复");
+  await imageFile(page,button);
+  await button("发送回答").click();
+  const sent=await next("answer");
+  assert.match(sent.payload.imageDataUrl,/^data:image\/webp/);
+  sent.fail();
+  await expect(page.locator(".attachment-preview img")).toBeVisible();
+  await button("移除附件").click();
+  await page.locator(".task-window").getByRole("button",{name:"录制语音"}).click();
+  await button("开始录音").click();
+  await expect(button("停止录音")).toBeVisible();
+  await page.waitForTimeout(1100);
+  await button("停止录音").click();
+  await button("添加语音").click();
+  await button("发送回答").click();
+  const voice=await next("answer");
+  assert.match(voice.payload.audioDataUrl,/^data:audio\/mpeg;base64,/);
+  voice.succeed({gained:1});
+  console.log("PASS worker dialogue sides, media choice, compressed image and fake microphone MP3");
+}
+
+async function backgroundAlerts() {
+  const queue = new Map();
+  const { page, button, next, state } = await setup(1280, false, queue);
+  const original = await page.title();
+  await page.evaluate(() => {
+    window.testChimes = 0;
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function(...args) {
+      window.testChimes++;
+      return start.apply(this, args);
+    };
+  });
+  const hide = hidden => page.evaluate(value => {
+    if (value) Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    else delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+  await button("我来答").click();
+  const guide = page.locator(".worker-guide");
+  await expect(guide).toHaveAttribute("open", "");
+  await guide.locator("summary").click();
+  await expect(guide).not.toHaveAttribute("open", "");
+  await button("开始上班！").click();
+  const shift = await next("toggle_worker");
+  state.worker.online = true;
+  shift.succeed({ online: true });
+  const queueTopic = "realtime:carbon-small-model:refresh:queue";
+  const deviceTopic = "realtime:carbon-small-model:refresh:device:local-user";
+  await expect.poll(() => queue.has(queueTopic)).toBe(true);
+  await expect.poll(() => queue.has(deviceTopic)).toBe(true);
+  await page.waitForTimeout(500);
+  await hide(true);
+  await page.waitForTimeout(120);
+  function assign(id, lifetime) {
+    state.worker.current_question = { ...question, id, answer: null, status: "assigned", assigned_at: new Date().toISOString(),
+      deadline: new Date(Date.now()+lifetime).toISOString() };
+  }
+  assign("backgroundOne",45000);
+  queue.get(queueTopic)();
+  await expect(page).toHaveTitle(/来题啦/);
+  await expect.poll(() => page.evaluate(() => window.testChimes)).toBe(1);
+  queue.get(deviceTopic)();
+  await expect(page).toHaveTitle(original);
+  await expect(page).toHaveTitle(/来题啦/);
+  await hide(false);
+  await expect(page).toHaveTitle(original);
+  await expect(page.locator(".task-window")).toBeVisible();
+  assert.equal(await page.evaluate(() => window.testChimes),1,"do not ring twice");
+  state.worker.current_question = null;
+  queue.get(deviceTopic)();
+  await expect(page.locator(".task-window")).toHaveCount(0);
+  await expect.poll(() => queue.has(queueTopic)).toBe(true);
+  await page.evaluate(() => localStorage.setItem("carbon-sound","off"));
+  await hide(true);
+  assign("backgroundTwo",2400);
+  queue.get(queueTopic)();
+  await expect(page).toHaveTitle(/来题啦/);
+  assert.equal(await page.evaluate(() => window.testChimes),1,"sound disabled");
+  state.worker.current_question = null;
+  await expect(page.locator(".task-window")).toHaveCount(0);
+  await expect(page).toHaveTitle(original);
+  await hide(false);
+  console.log("PASS open-by-default worker guide, background queue event, one chime, animated title, mute and expiry");
+}
+
 try {
-  const checks = await Promise.allSettled([chat(), desk(), worker(), projects()]);
+  const checks = await Promise.allSettled([chat(), desk(), worker(), projects(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts()]);
   for (const check of checks) if (check.status === "rejected") errors.push(check.reason);
   if (errors.length) throw new AggregateError(errors, "Interaction checks failed");
 } finally {

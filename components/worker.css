@@ -19,7 +19,7 @@
 }
 
 .worker-desk p, .worker-section-head > span, .worker-guide, .worker-totals dt,
-.worker-section-head button, .worker-desk .worker-skill-copy small, .task-mode span,
+.worker-section-head button, .task-mode span,
 .task-controls button, .worker-report-reason, .worker-checkbox {
   color: var(--mute);
   font-size: 13px;
@@ -74,46 +74,6 @@
 .worker-section-head { min-height: 32px; margin-bottom: 10px; }
 .worker-section-head h2 { font-size: 16px; font-weight: 600; }
 .worker-section-head button { gap: 3px; min-height: 34px; }
-.worker-mode-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-
-.worker-skill {
-  display: grid;
-  grid-template-columns: 20px 1fr 18px;
-  align-items: center;
-  gap: 12px;
-  padding: 16px;
-  border-radius: 14px;
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--mute);
-  text-align: left;
-  transition: background-color .25s, border-color .25s, color .25s;
-}
-
-.worker-skill:disabled { opacity: 1; }
-.worker-skill.enabled {
-  background: var(--bg-elevated);
-  color: var(--ink);
-  border-color: color-mix(in srgb, var(--peach) 38%, var(--line));
-}
-
-.worker-skill-copy { display: grid; gap: 3px; }
-.worker-skill-copy strong { font-weight: 500; color: var(--ink); font-size: 14px; }
-.skill-indicator {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border: 1.5px solid var(--faint);
-  border-radius: 50%;
-}
-
-.worker-skill.enabled .skill-indicator {
-  background: var(--peach);
-  color: var(--bg);
-  border-color: transparent;
-}
-
 .worker-totals {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -211,7 +171,7 @@
 }
 
 .task-thread .task-thread-question {
-  margin-left: auto;
+  margin-right: auto;
   padding: 10px 15px;
   width: fit-content;
   max-width: min(85%, 540px);
@@ -224,9 +184,16 @@
   white-space: pre-wrap;
 }
 
-.task-question-meta { color: var(--mute); font-size: 12px; text-align: right; margin-top: 6px; }
+.task-question-meta { color: var(--mute); font-size: 12px; text-align: left; margin-top: 6px; }
 .task-thread-turn + .task-thread-turn { margin-top: 24px; }
 .task-thread-answer { display: grid; justify-items: start; gap: 6px; margin-top: 14px; }
+.task-thread-answer[data-mine=true] { justify-items: end; }
+.task-thread-answer[data-mine=true] p {
+  max-width: min(85%, 540px);
+  padding: 10px 15px;
+  background: color-mix(in srgb, var(--iris) 12%, var(--bub));
+  border-radius: 20px;
+}
 .task-thread-answer > span { font-size: 13px; font-weight: 500; color: var(--mute); overflow-wrap: anywhere; }
 .task-thread-answer p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.7; }
 .task-thread-answer img, .task-thread-answer .answer-concealed { width: min(100%, 264px); border-radius: 12px; }
@@ -421,7 +388,7 @@
 }
 
 @media (hover: hover) {
-  .worker-skill:hover:not(:disabled), .task-controls button:hover:not(:disabled),
+  .task-controls button:hover:not(:disabled),
   .answer-tool :is(.draw-tool-btn, .effect-chip, .draw-backgrounds button, .draw-actions button):hover:not(:disabled) {
     background: var(--hov);
     color: var(--ink);
@@ -430,8 +397,6 @@
 }
 
 @media (max-width: 680px) {
-  .worker-mode-grid { grid-template-columns: 1fr; gap: 8px; }
-  .worker-skill { padding: 12px 14px; }
   .worker-section { margin-top: 22px; }
   .worker-totals dd { font-size: 18px; }
   .worker-task-window { padding-inline: 16px; }

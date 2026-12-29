@@ -1,11 +1,9 @@
 "use client";
 
 import {
-  ArrowUp,
   Brush,
   Eraser,
   ImagePlus,
-  LoaderCircle,
   Mic,
   PaintBucket,
   Palette,
@@ -25,7 +23,6 @@ import {
   type ChangeEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import type { QuestionRecord } from "@/lib/types";
 import { compressCanvas, compressImageFile, IMAGE_ACCEPT } from "@/lib/image-input";
 import { fileToDataUrl } from "@/lib/utils";
 import { processVoiceEffect } from "@/lib/voice-input";
@@ -45,7 +42,7 @@ export interface AnswerSubmission {
 }
 
 interface AnswerToolsProps {
-  question: Pick<QuestionRecord, "id" | "mode">;
+  mode: "photo" | "draw" | "voice";
   project?: boolean;
   disabled?: boolean;
   busy?: boolean;
@@ -100,7 +97,7 @@ type DrawBackground = (typeof DRAW_BACKGROUNDS)[number]["id"];
 type DrawTool = "brush" | "marker" | "spray" | "eraser" | "fill";
 
 export function AnswerTools({
-  question,
+  mode,
   disabled = false,
   busy = false,
   project = false,
@@ -108,59 +105,14 @@ export function AnswerTools({
   notify,
 }: AnswerToolsProps) {
   const props = { disabled, busy, notify, onSubmit, project };
-  switch (question.mode) {
-    case "normal": return <TextTool key={question.id} {...props} />;
-    case "photo": return <PhotoTool key={question.id} {...props} />;
-    case "draw": return <DrawTool key={question.id} {...props} />;
-    case "voice": return <VoiceTool key={question.id} {...props} />;
+  switch (mode) {
+    case "photo": return <PhotoTool {...props} />;
+    case "draw": return <DrawTool {...props} />;
+    case "voice": return <VoiceTool {...props} />;
   }
 }
 
-type ToolProps = Omit<AnswerToolsProps, "question">;
-
-function TextTool({ disabled, busy, onSubmit }: ToolProps) {
-  const [text, setText] = useState("");
-  const locked = disabled || busy || !text.trim();
-
-  return (
-    <form
-      className="answer-tool answer-text-tool"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!locked) void onSubmit({ text: text.trim() });
-      }}
-    >
-      <textarea
-        aria-label="文字回答"
-        className="worker-answer-input"
-        disabled={disabled || busy}
-        maxLength={200}
-        onChange={(event) => {
-          const input = event.currentTarget;
-          setText(input.value);
-          input.style.height = "auto";
-          input.style.height = input.scrollHeight + "px";
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing ||
-              event.nativeEvent.keyCode === 229 || window.matchMedia("(pointer: coarse)").matches) return;
-          event.preventDefault();
-          if (!event.repeat && !locked) event.currentTarget.form?.requestSubmit();
-        }}
-        placeholder="输入你的回答…"
-        rows={2}
-        value={text}
-      />
-      <div className="answer-tool-actions">
-        <span className="tool-hint">请勿透露个人信息</span>
-        <span className="tiny-counter">{text.length}/200</span>
-        <button className="worker-send" title="发送回答" aria-label="发送回答" disabled={locked} type="submit">
-          {busy ? <LoaderCircle className="worker-spin" size={18} /> : <ArrowUp size={20} />}
-        </button>
-      </div>
-    </form>
-  );
-}
+type ToolProps = Omit<AnswerToolsProps, "mode">;
 
 function PhotoTool({ disabled, busy, notify, onSubmit, project }: ToolProps) {
   const [preview, setPreview] = useState<string | null>(null);
@@ -188,7 +140,7 @@ function PhotoTool({ disabled, busy, notify, onSubmit, project }: ToolProps) {
       {preview ? (
         <div className="photo-preview">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img alt="待提交的图片回答" src={preview} />
+          <img alt="待添加的图片" src={preview} />
           {!project && (
             <label className="worker-checkbox">
               <input checked={blur} disabled={locked} onChange={(event) => setBlur(event.target.checked)} type="checkbox" />
@@ -202,7 +154,7 @@ function PhotoTool({ disabled, busy, notify, onSubmit, project }: ToolProps) {
           <strong>{processing ? "正在本地压缩…" : "拍摄或选择一张图片"}</strong>
           <span>JPEG、PNG、WebP、GIF 或 AVIF，最大 25 MB</span>
           <span>发送前在本地压缩，动图只保留首帧</span>
-          <input aria-label="拍摄或选择图片" accept={IMAGE_ACCEPT} capture="environment" disabled={locked} onChange={chooseImage} type="file" />
+          <input aria-label="拍摄或选择图片" accept={IMAGE_ACCEPT} disabled={locked} onChange={chooseImage} type="file" />
         </label>
       )}
       <div className="answer-tool-actions">
@@ -216,7 +168,7 @@ function PhotoTool({ disabled, busy, notify, onSubmit, project }: ToolProps) {
           onClick={() => preview && void onSubmit({ imageDataUrl: preview, blur })}
           type="button"
         >
-          {busy ? "发送中…" : "发送图片"}
+          {busy ? "发送中…" : "添加图片"}
         </button>
       </div>
     </div>
@@ -605,7 +557,7 @@ function DrawTool({ disabled, busy, onSubmit, notify }: ToolProps) {
           onClick={submitDrawing}
           type="button"
         >
-          {busy ? "发送中…" : "发送绘画"}
+          {busy ? "发送中…" : "添加画作"}
         </button>
       </div>
     </div>
@@ -773,7 +725,7 @@ function VoiceTool({ disabled, busy, notify, onSubmit, project }: ToolProps) {
         durationSecs: Math.max(1, Math.round(duration && Number.isFinite(duration) ? duration : elapsed)),
       });
     } catch {
-      notify("语音发送失败，请重试", "error");
+      notify("语音处理失败，请重试", "error");
     } finally {
       setProcessing(false);
     }
@@ -810,7 +762,7 @@ function VoiceTool({ disabled, busy, notify, onSubmit, project }: ToolProps) {
               <RotateCcw size={16} />重录
             </button>
             <button className="pill-btn" disabled={blocked || processing || requesting} onClick={() => void submitVoice()} type="button">
-              {busy ? "发送中…" : "发送语音"}
+              {busy ? "发送中…" : "添加语音"}
             </button>
           </div>
         </>

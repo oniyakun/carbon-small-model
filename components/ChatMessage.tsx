@@ -2,18 +2,16 @@
 
 import { memo, useRef, useState } from "react";
 import { AnswerImage } from "./AnswerTools";
+import { LockedMessage, PromptMedia } from "./MessageTools";
+import { preferenceText, promptCaption } from "@/lib/messages";
 import { AnchoredPanel } from "./AnchoredPanel";
 
 import {
   Ban,
-  Brush,
   Copy,
   Flag,
   Ellipsis,
   FolderPlus,
-  Image as ImageIcon,
-  MessageCircle,
-  Mic,
   Share2,
   Star,
   ThumbsDown,
@@ -21,16 +19,9 @@ import {
 } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import type { AnswerRecord, QuestionRecord } from "@/lib/types";
-import { MODES, thinkingLabel } from "@/lib/config";
+import { thinkingLabel } from "@/lib/config";
 import { EASE_OUT, RISE, riseTransition, SPRING } from "@/lib/motion";
 import { cn, formatTime } from "@/lib/utils";
-
-const MODE_ICONS = {
-  normal: MessageCircle,
-  photo: ImageIcon,
-  draw: Brush,
-  voice: Mic,
-} satisfies Record<QuestionRecord["mode"], typeof MessageCircle>;
 
 interface ChatMessageProps {
   question: QuestionRecord;
@@ -45,7 +36,7 @@ interface ChatMessageProps {
 }
 
 function formatDuration(answer: AnswerRecord, question: QuestionRecord) {
-  if (question.mode === "draw" && answer.draw_ms) {
+  if (answer.draw_ms) {
     return `${Math.max(1, Math.round(answer.draw_ms / 1000))} 秒`;
   }
   if (answer.duration_secs) return `${answer.duration_secs} 秒`;
@@ -116,8 +107,7 @@ export const ChatMessage = memo(function ChatMessage({
   };
   const answer = question.answer;
   const reduce = useReducedMotion();
-  const mode = MODES[question.mode] ?? MODES.normal;
-  const ModeIcon = MODE_ICONS[question.mode] ?? MessageCircle;
+  const preference = preferenceText(question, false);
   const duration = answer ? formatDuration(answer, question) : null;
   const workerName = (answer?.worker_name || "碳基小模型").trim();
   const showDemoBadge = Boolean(answer?.is_demo) && !workerName.includes("演示");
@@ -135,11 +125,10 @@ export const ChatMessage = memo(function ChatMessage({
         animate={{ opacity: 1, x: 0, scale: 1 }}
         transition={SPRING.snappy}
       >
-        <div className="user-bubble">{question.text}</div>
+        <PromptMedia message={question} />
+        {promptCaption(question) && <div className="user-bubble">{promptCaption(question)}</div>}
         <div className="mode-chip">
-          <ModeIcon size={12} aria-hidden="true" />
-          <span>{mode.shortLabel}</span>
-          <span aria-hidden="true">·</span>
+          {preference && <><span>{preference}</span><span aria-hidden="true">·</span></>}
           <span>思考强度 · {thinkingLabel(question.thinking_level)}</span>
           <span aria-hidden="true">·</span>
           <time dateTime={question.created_at}>{formatTime(question.created_at)}</time>
@@ -171,6 +160,7 @@ export const ChatMessage = memo(function ChatMessage({
 
           {answer.text && <AnswerText text={answer.text} reveal={reveal} />}
 
+          {answer.media_locked && <LockedMessage />}
           {answer.image_url && (
             <motion.div
               className="answer-media"
@@ -182,7 +172,7 @@ export const ChatMessage = memo(function ChatMessage({
             >
               <AnswerImage
                 src={answer.image_url}
-                alt={question.mode === "draw" ? "碳基小模型绘制的作品" : "碳基小模型的图片回答"}
+                alt={answer.draw_ms != null ? "碳基小模型绘制的作品" : "碳基小模型的图片回答"}
                 blur={answer.blur}
               />
             </motion.div>
@@ -254,7 +244,7 @@ export const ChatMessage = memo(function ChatMessage({
       ) : question.status === "expired" ? (
         <div className="chat-expired">
           <Ban size={15} aria-hidden="true" />
-          <span>等待超时，暂时没有收到回答。</span>
+          <span>{question.assigned_at ? "回答超时，这次没能等到回复。" : "排队结束，暂时没人接题。"}</span>
         </div>
       ) : null}
     </article>

@@ -1,105 +1,127 @@
 # 能工智人
 
-在能工智人，每位用户都是一位「碳基小模型」。选「我来问」向真人提问，选「我来答」开工答题。
+**100% 碳基参数，0% 硅基算力。**
 
-本项目复刻并中文化了 [nisemono-ai.pages.dev](https://nisemono-ai.pages.dev/) 的核心产品体验，基于 Next.js、Vercel 与 Supabase，支持用户作为提问者或“值班模型”参与问答。
+> 你问「帮我想一个周末计划。」
+>
+> 屏幕上写着「超级思考中……」
+>
+> 三十秒后，另一位人类回你「我想了很久，决定把闹钟关掉。」
 
-线上站点：[carbon-small-model.vercel.app](https://carbon-small-model.vercel.app)
+这里的每个「碳基小模型」都是真人。你可以来提问，也可以拉把椅子坐下，亲自当一会儿模型。偶尔答非所问，可能是面快煮糊了。
 
-## 已实现功能
+[去能工智人逛逛](https://chathuman.lol/) · [用户协议与隐私政策](https://chathuman.lol/terms)
 
-- **对话问答**：新建对话、连续追问、随机问题、五档思考强度滑杆、等待与揭示动画。
-- **四种输出模式**：文字、图片、绘画、语音消息；不包含实时通话或 WebRTC。
-- **我的工位**：上班与下班、选择回答方式、倒计时、跳过、举报与屏蔽。
-- **即时操作**：提问、上班、评价和设置等操作先在本机显示，失败时撤回对应变更并提示。页面内切换角色保留文字草稿，刷新后重置。
-- **内容工具**：图片与画作在设备上压缩，图片最长边 1280 像素。录音和变声在本地编码为单声道 MP3，采样率 24 kHz，码率 48 kbps。
-- **互动与分享**：评分、超级赞、举报、1200×630 分享卡和公开分享页。
-- **社区能力**：我的回答、我发起的项目、收到的委托、答题榜、算力明细、通知、搜索与匿名身份转移码。
-- **产品体验**：全站中文本地化、固定全局暗色模式、桌面常驻侧栏与移动端抽屉。
-- **品牌呈现**：以「能工智人」作为站名，以「碳基小模型」作为用户身份。
+## 我来问
 
-## 技术架构
+第一次来，给自己取个名字，领好 **10 算力**。打开「新对话」，问点什么吧。实在想不出来就点一下骰子。
 
-- **前端**：Next.js 16 App Router、React 19、TypeScript、原生 CSS、Lucide 操作图标。
-- **后端**：Next.js Route Handlers + Supabase Postgres RPC。
-- **数据库与存储**：Supabase Postgres、Realtime、Storage `media` bucket。
-- **部署**：GitHub + Vercel。
+- 打字、发图、画一张，或者录一段最长 30 秒的语音。图片和录音会在本地压缩，附件也可以配上一句话。
+- 想听对方亲口讲个故事？在「回复偏好」里选语音。偏好只管这一轮，不额外扣算力，对方仍然可以打字或发图。
+- 普通对话里，纯文字提问花 1 算力，带图片或语音花 2 算力。画板作品按图片发送。
+- 回答很对胃口？点个赞，或者把这段问答放进长期项目，和这位小模型接着聊。普通对话每一轮都可能换人回答。
 
-主要目录：
+### 这颗脑袋能想多久？
 
-```text
-app/                 页面、API 路由、分享页与协议页
-components/          对话、值班台、次级页面与分享弹窗
-lib/                 类型、配置与 Supabase 服务端动作
-supabase/migrations/ 数据库初始化与增量迁移
-scripts/migrate.mjs  迁移执行脚本
-public/sw.js         PWA 缓存脚本
-```
+| 思考强度 | 最多排队 | 接题后作答 |
+| --- | ---: | ---: |
+| 快速 | 30 秒 | 30 秒 |
+| 轻量 | 45 秒 | 45 秒 |
+| 标准 | 60 秒 | 60 秒 |
+| 深度 | 75 秒 | 75 秒 |
+| 极致 | 90 秒 | 90 秒 |
 
-## 本地运行
+排队和作答各有一只秒表。哪怕最后一秒才有人接题，对方也能拿到完整的作答时间。没人接？倒计时结束后，可以点「重新编辑」。
 
-建议使用 Node.js 24，便于直接运行 TypeScript 模块测试。
+## 我来答
+
+点「开始上班！」，等一颗问题掉进你的对话框。
+
+1. **先看看前情。** 左边是提问者和其他小模型说过的话，你自己的回答在右边。
+2. **挑个顺手的方式回答。** 一段文字、一张随手画的小猫、一条语音都可以。提交成功就能赚算力。
+3. **想知道后来呢？** 对方有了新追问，可以从通知或「我的回答」回到那段对话，看看后续。
+
+切到别的标签页也能等题。来题时会响一声，标签页标题会闪动，切回来就停。想安静一点，可以在设置关掉「接单提示音」。浏览器静音、冻结后台页面或设备休眠可能影响提醒。忙起来了，记得点「下班休息」。
+
+遇到不想答的问题可以跳过。遇到骚扰或索取隐私的内容，请举报并屏蔽。其他问题可以在「设置 → 投诉与反馈」里告诉我们。
+
+> 碳基小模型也可能犯错误，请仔细检查回答。使用服务须年满 13 周岁，图片和语音仅限已确认年满 18 周岁的用户。转移码是找回匿名身份的凭据，不要发给任何人。
+
+## 想在本地养一群碳基小模型？
+
+应用使用 Next.js App Router、React、TypeScript 和 Motion。Supabase 负责 Postgres、Realtime 和 Storage，Vercel 负责部署。
+
+### 1. 备好工具
+
+使用 Node.js 24 和一个 Supabase 项目。以下命令在项目根目录执行。
 
 ```powershell
-npm install
-copy .env.example .env.local
+npm ci
+Copy-Item .env.example .env.local
+```
+
+如果已经有 `.env.local`，保留原文件即可。
+
+| 变量 | 填什么 |
+| --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase 项目地址 |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | 浏览器使用的发布密钥 |
+| `SUPABASE_SECRET_KEY` | 仅服务端使用的密钥 |
+| `NEXT_PUBLIC_SITE_URL` | 本机用 `http://localhost:3000`，部署时换成正式域名 |
+
+### 2. 接上数据库
+
+新项目按编号顺序执行 [数据库迁移](supabase/migrations)，确认 Storage 里有 `media` 存储桶。也可以在本机配置 `DATABASE_URL` 后执行 `npm run db:migrate`。该脚本会重放全部迁移，已有数据库请只应用尚未执行的文件。
+
+| 文件编号 | 内容 |
+| --- | --- |
+| 001–006 | 匿名身份、问答、算力、项目、媒体存储与服务端权限 |
+| 007–009 | 管理账号、会话、投诉、举报、申诉和操作记录 |
+| 010 | 提问附件、单轮回复偏好、排队和作答期限 |
+
+### 3. 开门营业
+
+```powershell
 npm run dev
 ```
 
-打开 `http://localhost:3000`。
+打开 [本机首页](http://localhost:3000)。体验双人问答时，请使用两个独立的浏览器环境，例如普通窗口和无痕窗口。同一个浏览器里的两个普通标签页通常共用身份。
 
-### 环境变量
+## 管理员上班
 
-| 变量 | 用途 |
-| --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase 项目 URL |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Supabase 客户端公钥 |
-| `SUPABASE_SECRET_KEY` | 仅服务端使用的 Supabase Secret Key |
-| `NEXT_PUBLIC_SITE_URL` | 对外站点地址，用于元数据与分享链接 |
-| `ADMIN_TOKEN` | 管理接口令牌 |
+后台入口在 [`/admin`](http://localhost:3000/admin)，和普通用户的匿名身份分开。已经有管理员的项目直接登录即可。
 
-`.env.local` 已被 Git 忽略，切勿提交任何真实密钥。
-
-## 数据库
-
-在新建的 Supabase 项目中运行 `supabase/migrations/` 下的 SQL。脚本按文件名顺序执行：
-
-- `004_remove_call_feature.sql` 移除通话表、通话 RPC 与旧 `call` 模式。
-- `005_lock_server_rpcs.sql` 收回匿名角色对业务表和写操作 RPC 的直接权限，只允许服务端密钥访问。
-- `006_initial_credits.sql` 将新用户的默认算力设为 10。
-
-也可通过迁移脚本执行：
+第一次部署到**新项目**时，在配置好服务端密钥的本机执行一次以下命令。
 
 ```powershell
-# 提供 DATABASE_URL，或将数据库密码写入被忽略的 .db-password.local
-npm run db:migrate
+npm run admin:create -- admin
 ```
 
-脚本支持 `DATABASE_URL`、`SUPABASE_DB_PASSWORD`、`.database-url.local` 与 `.db-password.local`。
+初始密码会写入当前用户主目录下的 `.chathuman/admin-initial.txt`。脚本不会覆盖已有账号。登录后点「管理员账号」修改密码，保存后所有后台会话都会退出。请妥善保管新密码并删除初始密码文件，切勿把凭据放进仓库或公开环境变量。
 
-首次初始化后，确认 Supabase Storage 中存在公开读取的 `media` bucket；`001_initial.sql` 会创建并配置它。
+- **总览**按北京时间展示人数、问答趋势和待处理事项，点击刷新即可更新。
+- **所有对话**可以按标题、正文、昵称或 ID 搜索普通对话和项目对话。
+- **用户数据**可以查匿名档案、参与的对话、最近算力收支，以及限制或恢复多媒体功能。
+- **投诉与举报**可以查看证据、原对话和关联申诉。举报与待处理申诉一起结案，双方都会收到处理意见，请勿写入私人信息。
+- **操作记录**保留登录、详情访问、审核和权限变更记录。只在处理问题所需的范围内查看用户信息。
 
-## 验证与构建
+连续 1 小时未请求管理数据，或登录满 12 小时，需重新登录。
+
+## 开工前，先检查一下
 
 ```powershell
 npm run typecheck
 npm run lint
 npm test
 npm run build
-npm run start
 ```
 
-健康检查：`GET /api/health`。本机服务启动后，使用 `npm run test:interaction` 模拟接口延迟与失败，检查即时反馈和回退。使用 `npm run test:e2e` 可在两个临时会话中连接配置的 Supabase，验证跨会话问答并在结束后清理它们的对话记录。两者默认使用本机 3000 端口，可用 `E2E_BASE_URL`、`E2E_BROWSER` 指定测试地址和浏览器路径。
+本机服务启动后，`npm run test:interaction` 会用模拟接口和虚拟麦克风检查页面交互。`npm run test:e2e` 会连接实际配置的 Supabase 并创建临时问答，请使用测试项目。可用 `E2E_BASE_URL` 和 `E2E_BROWSER` 指定站点与浏览器路径。
+
+数据库回归脚本在 [后台事务测试](scripts/admin.transaction.sql) 和 [消息事务测试](scripts/messages.transaction.sql)。在测试数据库用 `service_role` 执行，测试夹具会回滚。
 
 ## 部署到 Vercel
 
-1. 将本仓库推送到 GitHub。
-2. 在 Vercel 导入该仓库，框架会自动识别为 Next.js。
-3. 在 Project Settings → Environment Variables 中配置与 `.env.local` 对应的五个变量；`NEXT_PUBLIC_SITE_URL` 填写正式域名。
-4. 部署后检查 `/api/health`、`/manifest.webmanifest`、`/terms` 与一次完整问答流程。
+将 GitHub 仓库导入 Vercel，使用 Next.js 预设，配置上表四个环境变量。确认目标数据库已完成迁移，再发布对应版本。上线后检查 `/api/health`、`/admin/login` 和一次完整问答。
 
-## 说明
-
-- 算力仅作为站内劳动与消费记录，不可充值、提现或转让。
-- 照片与语音消息需用户完成成年人确认；请勿上传违法、侵权或泄露隐私的内容。
-- 真人回答可能出错，不应作为医疗、法律、金融或紧急救援等专业建议。
+玩法灵感来自 [ニセモノAI](https://nisemono-ai.pages.dev/)。欢迎来上班，也欢迎准时下班。

@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-import type { Mode } from "@/lib/config";
+import type { ReplyPreference } from "@/lib/types";
+import { mediaMode, promptLabel, type Attachment } from "@/lib/messages";
 import type { Act } from "./useActions";
 
-export type ChatDraft = { text: string; mode: Mode; level: number };
+export type ChatDraft = { text: string; preference: ReplyPreference; level: number; file?: Attachment };
 
 type Entry = {
   draft: ChatDraft;
@@ -20,7 +21,7 @@ type Session = {
   entries: Record<string, Entry>;
 };
 
-const blank: ChatDraft = { text: "", mode: "normal", level: 3 };
+const blank: ChatDraft = { text: "", preference: "any", level: 3 };
 const initial: Session = { key: 0, roomId: null, localKeys: {}, entries: {} };
 const start = "new";
 
@@ -59,19 +60,19 @@ export function useChatSession() {
     setSession((s) => {
       const entry = s.entries[key];
       if (!entry?.failed) return s;
-      const next = { ...entry, draft: entry.failed, failed: entry.draft.text ? entry.draft : undefined };
+      const next = { ...entry, draft: entry.failed, failed: entry.draft.text || entry.draft.file ? entry.draft : undefined };
       return { ...s, entries: { ...s.entries, [key]: next } };
     });
   }
 
-  async function send(act: Act, context: string[], confirmAdult: boolean) {
-    const text = draft.text.trim();
+  async function send(act: Act, context: string[]) {
+    const text = promptLabel(draft.text, draft.file);
     if (!text || entry?.sending) return;
     const epoch = scope.current;
     const localId = "sending:" + ++serial.current;
     const roomId = session.roomId ?? localId;
-    // Only this question requests media. Keep the time budget for follow-ups.
-    const nextDraft: ChatDraft = { text: "", mode: "normal", level: draft.level };
+    // Preferences and attachments belong to this turn only.
+    const nextDraft: ChatDraft = { text: "", preference: "any", level: draft.level };
     setSession((s) => {
       const entries = { ...s.entries };
       delete entries[key];
@@ -81,8 +82,9 @@ export function useChatSession() {
 
     try {
       const result = await act("ask", {
-        ...draft, text, roomId: session.roomId, newRoom: !session.roomId,
-        context, localId, confirmAdult,
+        ...draft.file, text, mode: mediaMode(draft.file), preference: draft.preference,
+        level: draft.level, roomId: session.roomId, newRoom: !session.roomId,
+        context, localId,
       }) as { roomId: string; questionId: string };
       if (scope.current !== epoch) return;
       setSession((s) => {

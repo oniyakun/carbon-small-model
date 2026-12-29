@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { MODEL_COLORS, MODES, PRICES, type Mode } from "@/lib/config";
-import { applyChange, mutationKey, workerModes, type Change } from "@/lib/optimistic";
+import { applyChange, mutationKey, type Change } from "@/lib/optimistic";
 import type { AppState } from "@/lib/types";
 
 type Payload = Record<string, unknown>;
@@ -58,19 +58,15 @@ export function useActions({
   const lanes = useRef(new Map<string, Promise<unknown>>());
   const timer = useRef<number | undefined>(undefined);
   const latest = useRef(snapshot);
-  const savedModes = useRef<Mode[]>(["normal"]);
   const state = useMemo(() => snapshot &&
     pending.reduce((value, change) => applyChange(value, change), snapshot), [snapshot, pending]);
   useLayoutEffect(() => { latest.current = state; }, [state]);
-  useLayoutEffect(() => {
-    if (snapshot && !lanes.current.has("desk")) savedModes.current = snapshot.worker.modes;
-  }, [snapshot]);
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const act = useCallback<Act>(async (action, input = {}) => {
     const current = latest.current;
     if (!current) throw new Error("正在连接，请稍后再试");
-    const { localId, confirmAdult, ...payload } = input;
+    const { localId, ...payload } = input;
     const read = action === "ranking" || action === "project_get" || action === "create_share";
     const key = mutationKey(action, input);
     const prev = lanes.current.get(key);
@@ -95,18 +91,12 @@ export function useActions({
       setPending((entries) => [...entries, change]);
     }
     // Preserve intent order for the same control only. Other controls stay interactive.
-    const send = async () => {
-      if (confirmAdult && (action === "ask" || action === "toggle_worker")) {
-        await post("set_adult", {});
-        setSnapshot((base) => base && { ...base, device: { ...base.device, adult: true } });
-      }
-      if (action === "toggle_worker") {
-        const modes = current.device.restricted ? ["normal"] : workerModes(savedModes.current, payload);
-        const saved = await post(action, { online: payload.online, modes });
-        savedModes.current = saved.modes ?? modes;
-        return saved;
-      }
-      return post(action, payload);
+    const send = () => {
+      if (action !== "ask" || !payload.sourceQuestionId) return post(action, payload);
+      const retry = { ...payload };
+      delete retry.imageDataUrl;
+      delete retry.audioDataUrl;
+      return post(action, retry);
     };
     const request = prev ? prev.then(send, send) : send();
     if (!read) lanes.current.set(key, request);
@@ -134,7 +124,7 @@ export function useActions({
         revisionRef.current++;
         writesRef.current--;
         setPending((entries) => entries.filter((entry) => entry !== change));
-        if (!writesRef.current && !document.hidden) {
+        if (!writesRef.current && (!document.hidden || latest.current?.worker.online || action === "toggle_worker")) {
           timer.current = window.setTimeout(() => void refresh(), 80);
         }
       }

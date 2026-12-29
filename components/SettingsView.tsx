@@ -4,6 +4,7 @@ import { SPRING } from "@/lib/motion";
 import { ChevronRight, Copy, Download, Eye, EyeOff, X } from "lucide-react";
 import { PRICES, PRODUCT_NAME } from "@/lib/config";
 import { ago } from "@/lib/utils";
+import { prepareJobSound, releaseJobSound } from "@/lib/job-alert";
 import { ConfirmDialog, PageIntro, usePageAction, type PageProps } from "./SecondaryUi";
 
 function readStoredPreference<T extends string>(key: string, allowed: readonly T[]) {
@@ -60,6 +61,8 @@ export function SettingsView({ state, act, notify }: PageProps) {
   const [dialog, setDialog] = useState<SettingsDialog | null>(null);
   const [name, setName] = useState(device.display_name);
   const [muteWord, setMuteWord] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [loginCode, setLoginCode] = useState("");
   const [showCode, setShowCode] = useState(false);
   const [sound, setSound] = useState(
@@ -226,10 +229,12 @@ export function SettingsView({ state, act, notify }: PageProps) {
 
       <section className="sec-panel">
         <h2>设备偏好</h2>
-        <ToggleRow title="接单提示音" description="收到新问题时播放提示音。"
+          <ToggleRow title="接单提示音" description="来题时响一声。关掉声音，后台标签页仍会闪动提醒。"
           checked={sound} onChange={(next) => {
             setSound(next);
             window.localStorage.setItem("carbon-sound", next ? "on" : "off");
+              if (next) prepareJobSound();
+              else releaseJobSound();
           }} />
         <ToggleRow title="接单振动" description="仅在支持振动的设备上生效。"
           checked={vibration} onChange={(next) => {
@@ -333,6 +338,11 @@ export function SettingsView({ state, act, notify }: PageProps) {
 
       <section className="sec-panel">
         <h2>协议与数据</h2>
+        <div className="sec-setting-row">
+          <strong>投诉与反馈</strong>
+          <button type="button" className="ghost-btn small" disabled={!!busy}
+            onClick={() => setFeedbackOpen(true)}>写反馈</button>
+        </div>
         <a className="sec-setting-row" href="/terms" target="_blank" rel="noreferrer">
           用户协议与隐私政策 <ChevronRight size={17} />
         </a>
@@ -343,6 +353,22 @@ export function SettingsView({ state, act, notify }: PageProps) {
         </div>
       </section>
 
+      {feedbackOpen && <ConfirmDialog title="投诉与反馈" label="提交反馈" busy={!!busy}
+        disabled={feedback.trim().length < 5} onClose={() => setFeedbackOpen(false)}
+        onConfirm={async () => {
+          if (await run("complaint", { text: feedback.trim() }, "已提交，处理结果会通过站内通知送达")) {
+            setFeedbackOpen(false);
+            setFeedback("");
+          }
+        }}>
+        <div className="field">
+          <label htmlFor="feedback-content">发生了什么？</label>
+          <textarea id="feedback-content" className="textarea" rows={5} maxLength={500} value={feedback}
+            disabled={!!busy} placeholder="请写下遇到的问题和大致时间，别填密码或转移码。"
+            onChange={(event) => setFeedback(event.target.value)} />
+          <span className="sec-field-hint">至少 5 字，处理结果会发到通知里。已输入 {feedback.length}/500</span>
+        </div>
+      </ConfirmDialog>}
       {confirmation && <ConfirmDialog
         title={confirmation.title} label={confirmation.label} busy={!!busy}
         danger={dialog === "erase"} disabled={dialog === "rename" && device.credits < PRICES.rename}

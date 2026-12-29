@@ -70,13 +70,16 @@ test("a shift starts immediately, and a late answer receipt cannot clear a newer
   assert.equal(sent.device.stats_answered, 3);
 });
 
-test("a failed mode change is not replayed by subsequent choices", () => {
-  const draw = change("toggle_worker", { online: false, mode: "draw", enabled: true });
-  const voice = change("toggle_worker", { online: false, mode: "voice", enabled: true });
-  const pending = applyChange(applyChange(original, draw), voice);
-  assert.deepEqual(pending.worker.modes, ["normal", "draw", "voice"]);
-  const restored = applyChange(original, voice);
-  assert.deepEqual(restored.worker.modes, ["normal", "voice"]);
+test("preference never determines the attachment, queue deadline or price", () => {
+  const request = change("ask", { mode: "photo", imageDataUrl: "data:image/webp;base64,local", preference: "voice",
+    text: "能认出来吗", level: 1 }, 2);
+  const preview = applyChange(original, request);
+  assert.equal(preview.questions[0].reply_preference, "voice");
+  assert.equal(preview.questions[0].request_image_url, request.payload.imageDataUrl);
+  assert.equal(Date.parse(preview.questions[0].expires_at) - Date.parse(at), 30000);
+  const saved = applyChange(original, request, { imageUrl: "uploaded" });
+  assert.equal(saved.questions[0].request_image_url, "uploaded");
+  assert.equal(saved.device.credits, original.device.credits - 2);
 });
 
 test("marking all read does not alter previously recorded read times", () => {

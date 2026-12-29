@@ -64,7 +64,8 @@ function joinLobby(key: string, activity: () => Activity, update: (counts: Peers
 export function useLiveCounts(snapshot: AppState | null, state: AppState | null, visible: boolean) {
   const key = snapshot?.presenceKey;
   const working = Boolean(snapshot?.worker.online);
-  const waiting = Boolean(snapshot?.questions.some((q) => q.status === "queued" || q.status === "assigned"));
+  const waiting = Boolean(state?.questions.some((q) => !q.id.startsWith("sending:") &&
+    (q.status === "queued" || q.status === "assigned")));
   const [others, setOthers] = useState<Peers | null>(null);
   const activity = useRef<Activity>({ working, waiting });
   const lobby = useRef<ReturnType<typeof joinLobby> | null>(null);

@@ -6,17 +6,13 @@ import {
   ArrowUp,
   Brush,
   Check,
-  ArrowDown, BookOpen, ChevronRight, Heart,
+  ArrowDown, BookOpen, Heart,
   Copy,
   Dices,
   Download,
   ExternalLink,
-  Image as ImageIcon,
   Link2,
   Loader2,
-  MessageCircle,
-  Mic,
-  Plus,
   RotateCcw,
   Share2,
 } from "lucide-react";
@@ -34,16 +30,16 @@ import type { Change } from "@/lib/optimistic";
 import { motion, useReducedMotion } from "motion/react";
 import { SPRING, pageTransition } from "@/lib/motion";
 import { ThinkingControl } from "./ThinkingControl";
-import { AnchoredPanel } from "./AnchoredPanel";
+import { AttachmentPreview, MediaButtons, PreferencePicker } from "./MessageTools";
+import { mediaMode, promptCaption, promptLabel } from "@/lib/messages";
+import { questionCutoff } from "@/lib/queue";
 import {
   MODES,
-  MODE_ORDER,
   PROMPTS,
   REPORT_REASONS,
   PRICES,
   PRODUCT_NAME,
   PRODUCT_TAGLINE,
-  type Mode,
 } from "@/lib/config";
 import type { AnswerRecord, AppState, QuestionRecord } from "@/lib/types";
 import { compressCanvas } from "@/lib/image-input";
@@ -65,22 +61,9 @@ interface ChatViewProps {
 
 const SUGGESTIONS = [
   { Icon: Heart, label: "陪我聊聊", prompt: "今天有点累，可以陪我聊一会儿吗？", mode: "normal" },
-  { Icon: Brush, label: "画一张图", prompt: "画一只假装在认真上班的小猫。", mode: "draw" },
+  { Icon: Brush, label: "画一张图", prompt: "画一只假装在认真上班的小猫。", mode: "photo" },
   { Icon: BookOpen, label: "来个故事", prompt: "给我讲一个只有三句话的悬疑故事。", mode: "normal" },
 ] as const;
-
-const MODE_HINTS = {
-  photo: "想让对方拍一张什么照片？",
-  draw: "描述一下你想让对方画的内容",
-  voice: "想听对方说点什么？",
-};
-
-const MODE_ICONS = {
-  normal: MessageCircle,
-  photo: ImageIcon,
-  draw: Brush,
-  voice: Mic,
-} satisfies Record<Mode, typeof MessageCircle>;
 
 function getErrorMessage(error: unknown) {
   if (error && typeof error === "object" && "message" in error) {
@@ -101,13 +84,6 @@ const QUEUE_THOUGHTS = [
   "正在召唤聪明脑袋",
   "让我再琢磨一下",
 ];
-
-const REPLY_ACTIVITY: Record<Mode, string> = {
-  normal: "正在思考中",
-  draw: "正在构思画面",
-  photo: "正在准备照片",
-  voice: "正在酝酿语气",
-};
 
 function WaitState({
   question,
@@ -132,7 +108,13 @@ function WaitState({
     return () => window.clearInterval(timer);
   }, [assigned, reduce]);
 
-  const message = assigned ? REPLY_ACTIVITY[question.mode] : QUEUE_THOUGHTS[index];
+  const [time, setTime] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => { if (!document.hidden) setTime(Date.now()); }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.ceil((questionCutoff(question) - time) / 1000));
+  const message = assigned ? "正在认真回答" : QUEUE_THOUGHTS[index];
   return (
     <div className="chat-wait-card">
       <span className="sr-only" role="status">
@@ -143,7 +125,7 @@ function WaitState({
         <motion.span key={message} initial={reduce ? false : { y: 3, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }} className="thought-label">{message}…</motion.span>
       </span>
-      {!assigned && <span className="queue-note" aria-hidden>排队中</span>}
+      <span className="queue-note">{assigned ? "已接题" : "排队中"} · 剩余 {seconds} 秒</span>
       {!assigned && !hasWorkers && <button onClick={onGoWorker}>换我答题</button>}
     </div>
   );
@@ -448,18 +430,18 @@ export function ChatView({
 }: ChatViewProps) {
   const reduce = useReducedMotion();
   const { roomId: selectedRoom, questionId: targetQuestion, draft, sending, failed, edit } = session;
-  const { mode, text, level } = draft;
-  const setMode = (mode: Mode) => edit({ mode });
+  const { preference, text, level, file } = draft;
+  const mode = mediaMode(file);
+  const hasContent = !!promptLabel(text, file);
   const setText = (text: string) => edit({ text });
   const setLevel = (level: number) => edit({ level });
-  const [panel, setPanel] = useState<"mode" | "level" | null>(null);
+  const [panel, setPanel] = useState<"level" | null>(null);
   const creatingProject = pending.some((change) => change.action === "create_project");
   type Target = { question: QuestionRecord; answer: AnswerRecord };
   const [reportTarget, setReportTarget] = useState<(Target & { blockOnly: boolean }) | null>(null);
   const [shareTarget, setShareTarget] = useState<Target | null>(null);
   const [projectTarget, setProjectTarget] = useState<Target | null>(null);
   const [revealOpen, setRevealOpen] = useState(false);
-  const [adultPrompt, setAdultPrompt] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -474,7 +456,6 @@ export function ChatView({
   const [settledAnswerIds] = useState(() =>
     new Set(visibleQuestions.filter((q) => q.answer).map((q) => q.id)));
   const modeConfig = MODES[mode];
-  const ModeIcon = MODE_ICONS[mode];
   const hasWorkers = state.online.workers > Number(state.worker.online);
   const hasTurns = visibleQuestions.length > 0;
 
@@ -517,20 +498,15 @@ export function ChatView({
     return () => observer.disconnect();
   }, [text]);
 
-  function submitQuestion(confirmAdult = false) {
-    if (sending || !text.trim()) return;
+  function submitQuestion() {
+    if (sending || !hasContent) return;
     if (state.device.credits < modeConfig.cost) {
       setRevealOpen(true);
       return;
     }
-    if (modeConfig.adult && !state.device.adult && !confirmAdult) {
-      setAdultPrompt(true);
-      return;
-    }
-    setAdultPrompt(false);
     followEnd.current = true;
     const context = visibleQuestions.filter((q) => q.answer).slice(-3).map((q) => q.id);
-    void session.send(act, context, confirmAdult);
+    void session.send(act, context);
     textareaRef.current?.focus({ preventScroll: true });
   }
 
@@ -562,12 +538,11 @@ export function ChatView({
   }, [notify]);
 
   const randomPrompt = () => {
-    const pool = PROMPTS[mode].filter((prompt) => prompt !== text);
+    const pool = PROMPTS[preference === "any" ? "normal" : preference].filter((prompt) => prompt !== text);
     setText(pool[Math.floor(Math.random() * pool.length)]);
     textareaRef.current?.focus();
   };
 
-  const modeButton = useRef<HTMLButtonElement>(null);
   const closePanel = useCallback(() => setPanel(null), []);
 
   return (
@@ -605,9 +580,13 @@ export function ChatView({
                 {question.status === "expired" && question.id === visibleQuestions.at(-1)?.id && (
                   <div className="chat-retry-row">
                     <button className="ghost-btn small" disabled={sending} onClick={() => {
-                      setMode(question.mode);
-                      setLevel(question.thinking_level);
-                      setText(question.text);
+                      const file = question.request_image_url || question.request_audio_url ? {
+                        sourceQuestionId: question.id,
+                        imageDataUrl: question.request_image_url ?? undefined,
+                        audioDataUrl: question.request_audio_url ?? undefined,
+                      } : undefined;
+                      edit({ preference: question.reply_preference ?? question.mode, level: question.thinking_level,
+                        text: promptCaption(question), file });
                       textareaRef.current?.focus();
                     }}><RotateCcw size={14} /> 重新编辑</button>
                     <button className="ghost-btn small" onClick={onGoWorker}>我来答</button>
@@ -638,49 +617,44 @@ export function ChatView({
         )}
         {failed && (
           <button className="failed-draft" type="button" onClick={session.recover}>
-            <RotateCcw size={14} /> <span className="truncate">恢复{MODES[failed.mode].shortLabel}草稿「{failed.text}」</span>
+            <RotateCcw size={14} /> <span className="truncate">恢复草稿「{promptLabel(failed.text, failed.file)}」</span>
           </button>
         )}
         <motion.div className="composer-box" layout={reduce ? false : "position"}
           layoutDependency={hasTurns} transition={{ layout: SPRING.snappy }}>
+          <AttachmentPreview file={file} remove={() => edit({ file: undefined })} />
+          {file && <div className="attachment-cost">本次提问消耗 {modeConfig.cost} 算力</div>}
           <textarea
             ref={textareaRef}
             value={text}
             maxLength={200}
             rows={1}
-            placeholder={mode === "normal" ? (hasTurns ? "继续提问" : "问问另一位碳基小模型") : MODE_HINTS[mode]}
+            placeholder={file ? "补充一句话（选填）" : hasTurns ? "继续提问" : "问问另一位碳基小模型"}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && !window.matchMedia("(pointer: coarse)").matches) {
                 event.preventDefault();
-                if (text.trim() && !event.repeat) void submitQuestion();
+                if (hasContent && !event.repeat) void submitQuestion();
               }
             }}
             aria-label="输入问题"
           />
           <div className="composer-tools">
-            <button className={cn("mode-picker-btn", mode !== "normal" && "labeled")} ref={modeButton}
-              onClick={() => setPanel(panel === "mode" ? null : "mode")}
-              aria-label="选择输出模式" aria-expanded={panel === "mode"} title="选择本次回答方式">
-              {mode === "normal" ? (
-                <motion.span animate={{ rotate: panel === "mode" ? 45 : 0 }} transition={SPRING.snappy}>
-                  <Plus size={20} />
-                </motion.span>
-              ) : <><ModeIcon size={17} />{modeConfig.shortLabel}</>}
-            </button>
+            <MediaButtons device={state.device} act={act} notify={notify} setFile={file => edit({ file })} />
+            <PreferencePicker value={preference} change={preference => edit({ preference })} />
             <ThinkingControl level={level} mode={mode} open={panel === "level"}
               onChange={setLevel} onToggle={() => setPanel(panel === "level" ? null : "level")}
               onClose={closePanel} />
             <span className="composer-spacer" />
             {text.length >= 160 && <span className="composer-count">{text.length}/200</span>}
-            <button className="icon-btn" onClick={randomPrompt}
+            <button className="icon-btn random-question" onClick={randomPrompt}
               aria-label="随机来一题" title="随机来一题"><Dices size={19} /></button>
-            <motion.button className="send-btn" disabled={sending || !text.trim()} onClick={() => void submitQuestion()}
+            <motion.button className="send-btn" disabled={sending || !hasContent} onClick={() => void submitQuestion()}
               whileTap={reduce ? undefined : { scale: .91 }} transition={SPRING.snappy}
               aria-label="发送问题" title={`发送问题，消耗 ${modeConfig.cost} 算力`}>
               {sending ? <Loader2 size={18} className="spin" /> : (
-                <motion.span key={text.trim() ? "ready" : "empty"}
-                  initial={reduce || !text.trim() ? false : { y: 5, opacity: 0 }}
+                <motion.span key={hasContent ? "ready" : "empty"}
+                  initial={reduce || !hasContent ? false : { y: 5, opacity: 0 }}
                   animate={{ y: 0, opacity: 1 }} transition={SPRING.snappy}>
                   <ArrowUp size={21} />
                 </motion.span>
@@ -693,7 +667,7 @@ export function ChatView({
             {SUGGESTIONS.map(({ Icon, label, prompt, mode: suggestedMode }, index) => (
               <RiseIn key={label} distance={10} delay={0.06 * index}>
                 <button className="chat-suggestion" disabled={sending} onClick={() => {
-                  setMode(suggestedMode);
+                  edit({ preference: suggestedMode });
                   setText(prompt);
                   textareaRef.current?.focus();
                 }}>
@@ -707,32 +681,6 @@ export function ChatView({
       <p className="composer-disclaimer">
         {hasTurns ? "碳基小模型也可能犯错误，请仔细检查回答" : PRODUCT_TAGLINE}
       </p>
-
-      {panel === "mode" && (
-        <AnchoredPanel anchor={modeButton} label="回答方式" close={closePanel}>
-          <div className="chat-panel-head">本次回答方式 · 发完自动切回文字</div>
-          {MODE_ORDER.map((item) => {
-            const config = MODES[item];
-            const Icon = MODE_ICONS[item];
-            return (
-              <button key={item} className="mode-option" aria-pressed={mode === item}
-                onClick={() => {
-                  setMode(item);
-                  closePanel();
-                  textareaRef.current?.focus();
-                }}>
-                <Icon size={17} />
-                <span>{config.label}{config.adult && <small>18+</small>}</span>
-                <span className="mode-price">{config.cost} 算力</span>
-                {mode === item && <Check size={16} />}
-              </button>
-            );
-          })}
-          <button className="mode-token-link" onClick={() => { closePanel(); onOpenTokens(); }}>
-            剩余 {state.device.credits} 算力 <ChevronRight size={14} />
-          </button>
-        </AnchoredPanel>
-      )}
 
       {reportTarget && <ReportDialog {...reportTarget} onClose={() => setReportTarget(null)} act={act} notify={notify} />}
       {shareTarget && <ShareDialog {...shareTarget} onClose={() => setShareTarget(null)} act={act} notify={notify} />}
@@ -754,15 +702,6 @@ export function ChatView({
         <div className="modal-actions">
           <button className="ghost-btn" onClick={onOpenTokens}>查看算力</button>
           <button className="pill-btn" onClick={onGoWorker}>我来答</button>
-        </div>
-      </Modal>
-      <Modal open={!!adultPrompt} title="确认已满 18 周岁" onClose={() => setAdultPrompt(false)}>
-        <p>图片和语音模式仅限成年人使用。请确认你已满 18 周岁，并同意不发送色情、暴力或违法内容。</p>
-        <div className="modal-actions">
-          <button className="ghost-btn" onClick={() => setAdultPrompt(false)}>取消</button>
-          <button className="pill-btn" onClick={() => submitQuestion(true)}>
-            确认并发送
-          </button>
         </div>
       </Modal>
     </main>

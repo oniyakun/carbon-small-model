@@ -7,7 +7,7 @@ export function refreshInterval({
   workerOnline: boolean;
   connected: boolean;
 }) {
-  if (!visible) return 0;
+  if (!visible) return workerOnline && loaded && !connected ? 20_000 : 0;
   if (!loaded) return 15_000;
   if (waiting) return 8_000;
   if (workerOnline) return 30_000;

@@ -39,7 +39,7 @@ async function normalizeImage(bytes: Buffer, mime: string) {
 export async function uploadDataUrl(
   supabase: SupabaseClient,
   dataUrl: string,
-  folder: "answers" | "projects" | "shares",
+  folder: "answers" | "projects" | "shares" | "questions",
   kind: MediaKind,
 ) {
   const limit = limits[kind];

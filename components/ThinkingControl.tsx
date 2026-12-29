@@ -62,7 +62,7 @@ export function ThinkingControl({
               <Zap aria-hidden size={16} fill="currentColor" />
               <motion.strong key={level} initial={reduce ? false : { opacity: .5, y: 4 }}
                 animate={{ opacity: 1, y: 0 }} transition={SPRING.snappy}>{label}</motion.strong>
-              <span>思考强度 · 回答时间 {seconds} 秒</span>
+              <span>排队和作答各 {seconds} 秒</span>
             </div>
             <div className="intensity-slider">
               <div className="intensity-track" aria-hidden>

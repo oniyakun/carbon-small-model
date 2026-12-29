@@ -9,4 +9,10 @@ test("waiting conversations use fallback polling", () => assert.equal(refreshInt
 test("online workers use a slower fallback", () => assert.equal(refreshInterval({ ...idle, workerOnline: true }), 30000));
 test("disconnected pages retry", () => assert.equal(refreshInterval({ ...idle, connected: false }), 60000));
 test("initial failures retry", () => assert.equal(refreshInterval({ ...idle, loaded: false }), 15000));
-test("hidden pages never poll", () => assert.equal(refreshInterval({ ...idle, visible: false, waiting: true, workerOnline: true }), 0));
+test("hidden idle pages and connected workers do not poll", () => {
+  assert.equal(refreshInterval({ ...idle, visible: false, waiting: true, workerOnline: true }), 0);
+  assert.equal(refreshInterval({ ...idle, visible: false, connected: false }), 0);
+});
+test("a disconnected background worker retries while on shift", () => {
+  assert.equal(refreshInterval({ ...idle, visible: false, workerOnline: true, connected: false }), 20000);
+});

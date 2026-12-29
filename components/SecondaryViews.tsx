@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { EVOLUTION_TITLES as titles, MODEL_COLORS, MODE_ORDER, MODES, PRICES } from "@/lib/config";
 import type { AppState, FollowUp, ViewName } from "@/lib/types";
+import { ledgerLabels } from "@/lib/ledger";
 import { ago, formatDate, formatNumber, getFollowUp } from "@/lib/utils";
 import { ConfirmDialog, EmptyState, Loading, PageIntro, SearchBox, usePageAction, type PageProps } from "./SecondaryUi";
 import { Choice } from "./Motion";
@@ -111,36 +112,6 @@ export function RankingView({ state, act }: Pick<PageProps, "state" | "act">) {
     </section>
   );
 }
-
-const ledgerLabels: Record<string, string> = {
-  ask_normal: "文字提问",
-  ask_photo: "图片提问",
-  ask_draw: "绘画提问",
-  ask_voice: "语音提问",
-  answer_normal: "文字回答奖励",
-  answer_photo: "图片回答奖励",
-  answer_draw: "绘画回答奖励",
-  answer_voice: "语音回答奖励",
-  project_answer: "项目回答奖励",
-  super_like_spend: "超级赞",
-  ask: "发起提问",
-  answer: "回答奖励",
-  answer_earn: "模型回答奖励",
-  super_like: "超级点赞",
-  super_like_earn: "收到超级点赞",
-  voice_effect: "语音变声效果",
-  voice_effect_refund: "变声扣除返还",
-  create_project: "创建长期项目",
-  project_new_thread: "项目新开对话",
-  project_answer_earn: "项目回答奖励",
-  project_super_like: "项目超级点赞",
-  project_super_like_earn: "项目超级赞奖励",
-  rename: "修改昵称",
-  model_color_upgrade: "解锁演化称号",
-  daily_boost: "增加项目多模态额度",
-  daily_bonus: "每日碳基津贴",
-  signup_bonus: "初始算力",
-};
 
 
 const prices = [
@@ -253,6 +224,8 @@ export function NotificationsView({ state, act, notify, initialId, onFollowUp }:
   const list = unreadOnly ? unread : state.notifications;
   const submitted = new Set(state.notifications.filter((item) => item.kind.startsWith("appeal_"))
     .map((item) => item.data?.reportId));
+  const reviewed = new Set(state.notifications.filter((item) => ["report_upheld", "report_dismissed"].includes(item.kind))
+    .map((item) => item.data?.reportId));
 
   useEffect(() => {
     if (!initialId) return;
@@ -283,7 +256,8 @@ export function NotificationsView({ state, act, notify, initialId, onFollowUp }:
       {list.map((item) => {
         const followUp = getFollowUp(item);
         const reportId = item.data?.reportId;
-        const reported = ["answer_reported", "question_reported"].includes(item.kind);
+        const reported = item.kind === "report_upheld" ||
+          (["answer_reported", "question_reported", "project_reported"].includes(item.kind) && !reviewed.has(reportId));
         const Icon = reported ? Shield : item.kind.includes("super") ? Star :
           item.kind.startsWith("project_") ? FolderOpen : item.kind === "answer" || followUp ? MessageCircle : Bell;
         return (

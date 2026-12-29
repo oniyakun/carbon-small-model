@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Analytics } from "@vercel/analytics/next";
+import { SiteAnalytics } from "@/components/SiteAnalytics";
 import { MotionProvider } from "@/components/Motion";
 import { PRODUCT_DESCRIPTION, PRODUCT_NAME } from "@/lib/config";
 import "./globals.css";
@@ -45,7 +45,7 @@ export default function RootLayout({
     <html lang="zh-CN" data-theme="dark" suppressHydrationWarning>
       <body>
         <MotionProvider>{children}</MotionProvider>
-        <Analytics />
+        <SiteAnalytics />
       </body>
     </html>
   );

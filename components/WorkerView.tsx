@@ -2,27 +2,25 @@
 
 import {
   ArrowUpRight,
-  Check,
+  ArrowUp,
   ChevronDown,
   Clock3,
   Flag,
-  Image as ImageIcon,
   LoaderCircle,
   MessageSquareText,
-  Mic,
-  PenLine,
   Coffee,
   Moon,
   ShieldCheck,
   SkipForward,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
-import { SPRING } from "@/lib/motion";
-import { MODES, MODE_ORDER, REPORT_REASONS, thinkingLabel, type Mode } from "@/lib/config";
+import { PRICES, REPORT_REASONS, thinkingLabel } from "@/lib/config";
 import type { AppState, QuestionRecord } from "@/lib/types";
 import { cn, formatNumber, formatTime } from "@/lib/utils";
-import { AnswerImage, AnswerTools, type AnswerSubmission } from "./AnswerTools";
+import { prepareJobSound } from "@/lib/job-alert";
+import { AnswerImage, type AnswerSubmission } from "./AnswerTools";
+import { AttachmentPreview, LockedMessage, MediaButtons, PromptMedia } from "./MessageTools";
+import { preferenceText, promptCaption, type Attachment } from "@/lib/messages";
 import { WorkBreak } from "./WorkBreak";
 import { Modal } from "./Ui";
 import "./worker.css";
@@ -38,13 +36,6 @@ interface WorkerViewProps {
   taskVisible?: boolean;
   handingIn?: boolean;
 }
-
-const SKILLS = {
-  normal: { Icon: MessageSquareText, hint: "用文字回答，默认开启" },
-  photo: { Icon: ImageIcon, hint: "拍照或从相册选择图片" },
-  draw: { Icon: PenLine, hint: "在画布上自由绘制" },
-  voice: { Icon: Mic, hint: "录制最多 30 秒的语音" },
-};
 
 function privacySafeText(text: string, mutes: string[]) {
   let safe = text;
@@ -73,24 +64,18 @@ export function WorkerView(props: WorkerViewProps) {
 function WorkerDesk({ state, act, onOpenTask, onOpenTokens, handingIn }: WorkerViewProps) {
   const { device, worker, queue } = state;
   const { online, current_question: current } = worker;
-  const [confirmation, setConfirmation] = useState<Mode | "online" | "leave" | null>(null);
-  const modes: Mode[] = device.restricted ? ["normal"] : worker.modes;
-  const needsAge = (mode: Mode) => MODES[mode].adult && !device.adult;
-  const modesEnabled = (mode: Mode) => mode === "normal" || modes.includes(mode);
+  const [confirmation, setConfirmation] = useState(false);
 
-  async function change(choice: Mode | "online" | "leave", confirmed = false) {
+  async function change(confirmed = false) {
     if (handingIn) return;
-    const isMode = choice !== "online" && choice !== "leave";
-    const enabling = isMode && !modesEnabled(choice);
-    const requiresAge = choice === "online" ? modes.some(needsAge) : enabling && needsAge(choice);
-    if (!confirmed && (requiresAge || (choice === "leave" && current))) {
-      setConfirmation(choice);
+    if (!confirmed && online && current) {
+      setConfirmation(true);
       return;
     }
-    setConfirmation(null);
+    setConfirmation(false);
+    if (!online) prepareJobSound();
     try {
-      await act("toggle_worker", { online: choice === "online", confirmAdult: requiresAge,
-        ...(isMode ? { mode: choice, enabled: enabling } : {}) });
+      await act("toggle_worker", { online: !online });
     } catch {
       // The shared optimistic state restores the desk and notifies the user.
     }
@@ -104,7 +89,7 @@ function WorkerDesk({ state, act, onOpenTask, onOpenTokens, handingIn }: WorkerV
             <h1>{!online ? "准备好上班了吗？" : handingIn ? "正在交接…" : current ? "来题啦！" : "上班中，等题来！"}</h1>
             <p role="status">
               {!online
-                ? "挑好回答方式，帮人解个惑，顺便赚点算力。"
+                ? "收到问题后，你可以打字、发图或录一段语音。"
                 : handingIn ? "稍等一下，正在同步这道题。"
                 : current ? privacySafeText(current.text, state.mutes)
                 : `现在有 ${state.online.workers} 人上班，${queue.waiting} 个问题排队。新题会自动弹出。`}
@@ -114,7 +99,7 @@ function WorkerDesk({ state, act, onOpenTask, onOpenTokens, handingIn }: WorkerV
                 <button className="pill-btn" onClick={onOpenTask}>继续回答</button>
               )}
               <button className={cn("worker-power", online ? "ghost-btn" : "pill-btn")}
-                disabled={handingIn} onClick={() => void change(online ? "leave" : "online")} type="button">
+                disabled={handingIn} onClick={() => void change()} type="button">
                 {online ? <Moon size={16} /> : <Coffee size={17} />}
                 {online ? "下班休息" : "开始上班！"}
               </button>
@@ -123,47 +108,7 @@ function WorkerDesk({ state, act, onOpenTask, onOpenTokens, handingIn }: WorkerV
           <WorkBreak online={online} />
         </section>
 
-        <section className="worker-section">
-          <div className="worker-section-head">
-            <h2>回答方式</h2>
-            <span>{online ? "下班后可调整" : "可多选"}</span>
-          </div>
-          <div className="worker-mode-grid">
-            {MODE_ORDER.map((mode) => {
-              const { Icon, hint } = SKILLS[mode];
-              const restricted = device.restricted && mode !== "normal";
-              const enabled = modesEnabled(mode);
-              return (
-                <button
-                  aria-pressed={enabled}
-                  className={cn("worker-skill", enabled && "enabled")}
-                  disabled={mode === "normal" || online || handingIn || restricted}
-                  key={mode}
-                  onClick={() => void change(mode)}
-                  type="button"
-                >
-                  <Icon size={18} aria-hidden="true" />
-                  <span className="worker-skill-copy">
-                    <strong>{MODES[mode].shortLabel}</strong>
-                    <small>{restricted ? "当前不可用" : needsAge(mode) ? "需确认年满 18 周岁" : hint}</small>
-                  </span>
-                  <span className="skill-indicator" aria-hidden="true">
-                    <AnimatePresence initial={false}>
-                      {enabled && (
-                        <motion.span initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
-                          exit={{ scale: 0.65, opacity: 0, transition: { duration: 0.12 } }}
-                          transition={SPRING.snappy}>
-                          <Check size={13} strokeWidth={3} />
-                        </motion.span>
-                      )}
-                    </AnimatePresence>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          {device.restricted && <p>受举报记录影响，你目前只能接收文字问题。</p>}
-        </section>
+        {device.restricted && <p className="sec-muted-note">当前账号仅可收发文字。</p>}
 
         <section className="worker-section">
           <div className="worker-section-head">
@@ -176,10 +121,12 @@ function WorkerDesk({ state, act, onOpenTask, onOpenTokens, handingIn }: WorkerV
             <div><dt>模型表现</dt><dd>{device.stats_perf == null ? "—" : device.stats_perf.toFixed(1) + "%"}</dd></div>
           </dl>
         </section>
-        <details className="worker-guide">
+        <details className="worker-guide" open>
           <summary><ShieldCheck size={17} />上班须知<ChevronDown size={16} /></summary>
           <ul>
-            <li>请把页面留在前台，来题时会自动弹出回答窗口。</li>
+            <li>上班后可以切到其他标签页。来题时会响一声，标签页标题也会闪动。</li>
+            <li>别关掉页面哦。浏览器静音或冻结后台标签页时，提醒可能会迟到。</li>
+            <li>回复偏好只是对方的心愿，怎么回答由你决定。</li>
             <li>用自己的话回答，不复制其他 AI 的回复。</li>
             <li>请保护隐私，避免透露真实姓名、住址、学校和联系方式。</li>
             <li>遇到骚扰、违法或索取隐私的请求，请举报并跳过。</li>
@@ -187,18 +134,16 @@ function WorkerDesk({ state, act, onOpenTask, onOpenTokens, handingIn }: WorkerV
         </details>
       </main>
       <Modal
-        open={confirmation !== null}
-        title={confirmation === "leave" ? "要下班了吗？" : "确认年龄"}
+        open={confirmation}
+        title="要下班了吗？"
         className="worker-dialog"
-        onClose={() => setConfirmation(null)}
+        onClose={() => setConfirmation(false)}
       >
-        <p>{confirmation === "leave"
-          ? "这道题会交给别人，没发出去的回答会被清除。"
-          : "图片和语音回答仅限年满 18 周岁的用户开启。确认后，下次无需重复确认。"}</p>
+        <p>这道题会交给别人，没发出去的回答会被清除。</p>
         <div className="modal-actions">
-          <button type="button" className="ghost-btn" onClick={() => setConfirmation(null)}>取消</button>
-          <button type="button" className="pill-btn" onClick={() => confirmation && void change(confirmation, true)}>
-            {confirmation === "leave" ? "确认下班" : "我已满 18 周岁"}
+          <button type="button" className="ghost-btn" onClick={() => setConfirmation(false)}>取消</button>
+          <button type="button" className="pill-btn" onClick={() => void change(true)}>
+            确认下班
           </button>
         </div>
       </Modal>
@@ -221,8 +166,11 @@ function WorkerTask({
   const remaining = Number.isFinite(deadline) ? Math.max(0, (deadline - now) / 1000) : 0;
   const fraction = deadline > start ? Math.min(1, remaining * 1000 / (deadline - start)) : 0;
   const expired = remaining <= 0;
-  const { Icon } = SKILLS[current.mode];
-  const question = privacySafeText(current.text, state.mutes);
+  const [text, setText] = useState("");
+  const [file, setFile] = useState<Attachment>();
+  const question = privacySafeText(promptCaption(current), state.mutes);
+  const disabled = !!busy || !taskVisible || reportOpen;
+  const canSend = !disabled && (!!text.trim() || !!file);
   const context = state.worker.context ?? [];
 
   useEffect(() => {
@@ -232,7 +180,7 @@ function WorkerTask({
   }, [expired]);
 
   useEffect(() => {
-    if (!expired || busy || document.hidden) return;
+    if (!expired || busy) return;
     void refresh();
   }, [expired, busy, refresh]);
 
@@ -290,8 +238,8 @@ function WorkerTask({
     <div className="worker-task-window">
       <div className="task-topline">
         <div className="task-mode">
-          <Icon size={16} />
-          <strong>{MODES[current.mode].shortLabel}回答</strong>
+          <MessageSquareText size={16} />
+          <strong>{preferenceText(current, true)}</strong>
           <span>+{current.reward} 算力</span>
         </div>
         <div role="timer" aria-label="剩余时间" className={cn("task-timer", remaining <= 10 && "urgent")}>
@@ -313,23 +261,30 @@ function WorkerTask({
             followLatest.current = currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop < 16;
           }}
         >
-          {context.map((turn) => (
-            <div className="task-thread-turn" key={turn.id}>
-              <p className="task-thread-question">{privacySafeText(turn.text, state.mutes)}</p>
-              {turn.answer && (
-                <div className="task-thread-answer">
-                  <span>{turn.answer.worker_name || "碳基小模型"}</span>
-                  {turn.answer.text && <p>{privacySafeText(turn.answer.text, state.mutes)}</p>}
-                  {turn.answer.image_url && <AnswerImage src={turn.answer.image_url} alt="上轮回答图片" blur={turn.answer.blur} />}
-                  {turn.answer.audio_url && <audio controls preload="none" src={turn.answer.audio_url} />}
-                </div>
-              )}
-            </div>
-          ))}
+          {context.map((turn) => {
+            const mine = turn.answer?.worker_device_id === state.device.id;
+            const answerText = turn.answer?.text || turn.answer?.speech_text;
+            return (
+              <div className="task-thread-turn" key={turn.id}>
+                <PromptMedia message={turn} conceal />
+                {promptCaption(turn) && <p className="task-thread-question">{privacySafeText(promptCaption(turn), state.mutes)}</p>}
+                {turn.answer && (
+                  <div className="task-thread-answer" data-mine={mine}>
+                    <span>{mine ? "我的回答" : turn.answer.worker_name || "碳基小模型"}</span>
+                    {answerText && <p>{privacySafeText(answerText, state.mutes)}</p>}
+                    {turn.answer.media_locked && <LockedMessage />}
+                    {turn.answer.image_url && <AnswerImage src={turn.answer.image_url} alt="上轮回答图片" blur={turn.answer.blur} />}
+                    {turn.answer.audio_url && <audio controls preload="none" src={turn.answer.audio_url} />}
+                  </div>
+                )}
+              </div>
+            );
+          })}
           {context.length > 0 && <div className="task-thread-divider">当前问题</div>}
-          <blockquote className="task-thread-question">{question}</blockquote>
+          <PromptMedia message={current} conceal />
+          {question && <blockquote className="task-thread-question">{question}</blockquote>}
           <div className="task-question-meta">
-            {question !== current.text && "已过滤屏蔽词 · "}思考强度 · {thinkingLabel(current.thinking_level)} · {formatTime(current.created_at)}
+            {question !== promptCaption(current) && "已过滤屏蔽词 · "}思考强度 · {thinkingLabel(current.thinking_level)} · {formatTime(current.created_at)}
           </div>
         </div>
 
@@ -344,13 +299,36 @@ function WorkerTask({
         {expired ? (
           <p className="task-expired" role="status">{busy === "answer" ? "正在提交回答…" : "本题已超时，正在接下一题…"}</p>
         ) : (
-          <AnswerTools
-            question={current}
-            busy={busy === "answer"}
-            disabled={!!busy || !taskVisible || reportOpen}
-            notify={notify}
-            onSubmit={submitAnswer}
-          />
+          <form className="answer-tool answer-text-tool" onSubmit={event => {
+            event.preventDefault();
+            if (canSend) void submitAnswer({ ...file, text: text.trim() });
+          }}>
+            <AttachmentPreview file={file} disabled={disabled} remove={() => setFile(undefined)} />
+            <textarea aria-label="文字回答" className="worker-answer-input" disabled={disabled} rows={2}
+              maxLength={200} placeholder={file ? "补充一句话（选填）" : "输入你的回答…"} value={text}
+              onChange={event => {
+                const input = event.currentTarget;
+                setText(input.value);
+                input.style.height = "auto";
+                input.style.height = input.scrollHeight + "px";
+              }}
+              onKeyDown={event => {
+                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing ||
+                    event.nativeEvent.keyCode === 229 || window.matchMedia("(pointer: coarse)").matches) return;
+                event.preventDefault();
+                if (!event.repeat && canSend) event.currentTarget.form?.requestSubmit();
+              }} />
+            <div className="answer-tool-actions">
+              <MediaButtons device={state.device} act={act} notify={notify} setFile={setFile}
+                remaining={remaining} disabled={disabled} worker />
+              {file?.voiceEffect ? <span className="tiny-counter">变声消耗 {PRICES.voiceEffect} 算力</span>
+                : <span className="tool-hint">请勿透露个人信息</span>}
+              <span className="tiny-counter">{text.length}/200</span>
+              <button className="worker-send" title="发送回答" aria-label="发送回答" disabled={!canSend} type="submit">
+                {busy === "answer" ? <LoaderCircle className="worker-spin" size={18} /> : <ArrowUp size={20} />}
+              </button>
+            </div>
+          </form>
         )}
       </div>
       <Modal

@@ -9,6 +9,7 @@ import {
 import { ChatView } from "./ChatView";
 import { useActions } from "./useActions";
 import { useLiveCounts } from "./useLiveCounts";
+import { useQuestionClock } from "./useQuestionClock";
 import { useChatSession } from "./useChatSession";
 import { useProjectDrafts } from "./ProjectsView";
 import { WorkerView } from "./WorkerView";
@@ -28,6 +29,7 @@ import { SPRING } from "@/lib/motion";
 import { PRICES, PRODUCT_NAME } from "@/lib/config";
 import { deviceTopic, QUEUE_TOPIC } from "@/lib/realtime-topics";
 import { refreshInterval } from "@/lib/refresh-policy";
+import { alertForJob, prepareJobSound, releaseJobSound } from "@/lib/job-alert";
 import { getBrowserSupabase } from "@/lib/supabase/browser";
 import type { AppState, FollowUp, ViewName } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -35,31 +37,6 @@ import "./shell.css";
 
 type Notify = (message: string, type?: "ok" | "error") => void;
 type Gate = "age" | "rules" | null;
-
-function playJobChime() {
-  try {
-    const AudioContextClass =
-      window.AudioContext ||
-      (window as typeof window & { webkitAudioContext?: typeof AudioContext })
-        .webkitAudioContext;
-    if (!AudioContextClass) return;
-    const context = new AudioContextClass();
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-    oscillator.type = "sine";
-    oscillator.frequency.setValueAtTime(660, context.currentTime);
-    oscillator.frequency.exponentialRampToValueAtTime(880, context.currentTime + 0.12);
-    gain.gain.setValueAtTime(0.0001, context.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.11, context.currentTime + 0.025);
-    gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.24);
-    oscillator.connect(gain).connect(context.destination);
-    oscillator.start();
-    oscillator.stop(context.currentTime + 0.25);
-    window.setTimeout(() => void context.close(), 400);
-  } catch {
-    // Browser autoplay policy may block the cue until the next user gesture.
-  }
-}
 
 function viewRole(view: ViewName, fallback: Role): Role {
   if (view === "ask" || view === "projects") return "ask";
@@ -101,13 +78,14 @@ export function AppShell() {
   const [fatal, setFatal] = useState<string | null>(null);
   const chatSession = useChatSession();
   const projectDrafts = useProjectDrafts();
-  const { setDrafts, setUnsent, setModes } = projectDrafts;
+  const { setDrafts, setUnsent, setModes, setFiles } = projectDrafts;
   const { select, reset } = chatSession;
   const [projectTarget, setProjectTarget] = useState<string | null>(null);
   const [revealOpen, setRevealOpen] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
   const stateRef = useRef<AppState | null>(null);
   const lastJobRef = useRef<string | null>(null);
+  const stopAlert = useRef<(() => void) | undefined>(undefined);
   const initialLoadedRef = useRef(false);
   const refreshFlightRef = useRef<Promise<void> | null>(null);
   const [notificationTarget, setNotificationTarget] = useState<string | null>(null);
@@ -115,6 +93,7 @@ export function AppShell() {
   const refreshPendingRef = useRef<Promise<void> | null>(null);
   const [pageVisible, setPageVisible] = useState(true);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
+  const [queueConnected, setQueueConnected] = useState(false);
   const toastIdRef = useRef(0);
 
   const notify = useCallback<Notify>((message, type = "ok") => {
@@ -135,6 +114,7 @@ export function AppShell() {
       setDrafts({});
       setUnsent({});
       setModes({});
+      setFiles({});
       setProjectTarget(null);
       setNotificationTarget(null);
       setFollowUpTarget(null);
@@ -150,25 +130,16 @@ export function AppShell() {
     const alert = initialLoadedRef.current && currentJobId && changed;
     lastJobRef.current = currentJobId;
     initialLoadedRef.current = true;
-    if (changed) setTaskOpen(Boolean(currentJobId));
-    if (alert) {
-      setDrawerOpen(false);
-      if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-        try {
-          new Notification(PRODUCT_NAME, { body: "来题啦！有人在等你的回答。" });
-        } catch {
-          // Some mobile browsers only allow service worker notifications.
-        }
-      }
-      if (window.localStorage.getItem("carbon-sound") !== "off") playJobChime();
-      if (
-        window.localStorage.getItem("carbon-vibration") !== "off" &&
-        "vibrate" in navigator
-      ) {
-        navigator.vibrate([120, 70, 120]);
-      }
+    if (changed) {
+      stopAlert.current?.();
+      stopAlert.current = undefined;
+      setTaskOpen(Boolean(currentJobId));
     }
-  }, [reset, setDrafts, setUnsent, setModes]);
+    if (alert && currentJob) {
+      setDrawerOpen(false);
+      stopAlert.current = alertForJob(currentJob.id, currentJob.deadline);
+    }
+  }, [reset, setDrafts, setUnsent, setModes, setFiles]);
 
   // Discard any read that started before a write. The final write schedules reconciliation.
   const refresh = useCallback((): Promise<void> => {
@@ -194,7 +165,7 @@ export function AppShell() {
     }
     refreshPendingRef.current = refreshFlightRef.current.then(() => {
       refreshPendingRef.current = null;
-      if (writesRef.current || document.hidden) return;
+      if (writesRef.current || (document.hidden && !stateRef.current?.worker.online)) return;
       refreshFlightRef.current = readState();
       return refreshFlightRef.current;
     });
@@ -206,7 +177,7 @@ export function AppShell() {
       const visible = !document.hidden;
       setPageVisible(visible);
       if (visible) void refresh();
-      else setRealtimeConnected(false);
+      else if (!stateRef.current?.worker.online) setRealtimeConnected(false);
     };
     const firstLoad = window.setTimeout(visibilityChanged, 0);
     document.addEventListener("visibilitychange", visibilityChanged);
@@ -216,8 +187,10 @@ export function AppShell() {
     };
   }, [refresh]);
 
-  const { state: local, act, pending } = useActions({ snapshot, setSnapshot, notify, refresh, revisionRef, writesRef });
-  const online = useLiveCounts(snapshot, local, pageVisible);
+  const { state: optimistic, act, pending } = useActions({ snapshot, setSnapshot, notify, refresh, revisionRef, writesRef });
+  const local = useQuestionClock(optimistic, refresh);
+  const listening = pageVisible || !!local?.worker.online;
+  const online = useLiveCounts(snapshot, local, listening);
   const state = local && online ? { ...local, online } : local;
   const deviceId = state?.device.id;
   const workerOnline = Boolean(state?.worker.online);
@@ -227,7 +200,27 @@ export function AppShell() {
   ));
 
   useEffect(() => {
-    if (!deviceId || !pageVisible) return;
+    if (!workerOnline) {
+      stopAlert.current?.();
+      stopAlert.current = undefined;
+      releaseJobSound();
+      return;
+    }
+    document.addEventListener("pointerup", prepareJobSound);
+    document.addEventListener("keydown", prepareJobSound);
+    return () => {
+      document.removeEventListener("pointerup", prepareJobSound);
+      document.removeEventListener("keydown", prepareJobSound);
+    };
+  }, [workerOnline]);
+
+  useEffect(() => () => {
+    stopAlert.current?.();
+    releaseJobSound();
+  }, []);
+
+  useEffect(() => {
+    if (!deviceId || !listening) return;
     let cleanup: (() => void) | undefined;
     try {
       const client = getBrowserSupabase();
@@ -236,7 +229,7 @@ export function AppShell() {
       const scheduleRefresh = () => {
         window.clearTimeout(timer);
         timer = window.setTimeout(() => {
-          if (active && !document.hidden) void refresh();
+          if (active) void refresh();
         }, 250);
       };
       const channel = client
@@ -257,41 +250,48 @@ export function AppShell() {
       cleanup = undefined;
     }
     return cleanup;
-  }, [deviceId, pageVisible, refresh]);
+  }, [deviceId, listening, refresh]);
 
   useEffect(() => {
-    if (!workerAvailable || !pageVisible) return;
+    if (!workerAvailable) return;
+    let active = true;
+    let timer: number | undefined;
     try {
       const client = getBrowserSupabase();
-      let timer: number | undefined;
       const channel = client.channel(QUEUE_TOPIC)
         .on("broadcast", { event: "refresh" }, () => {
+          if (!active) return;
           window.clearTimeout(timer);
-          timer = window.setTimeout(() => {
-            if (!document.hidden) void refresh();
-          }, 400 + Math.random() * 600);
-        }).subscribe();
+          // Background timers can be heavily throttled. Claim immediately
+          // on an actual queue event, never on a title animation tick.
+          if (document.hidden) void refresh();
+          else timer = window.setTimeout(() => void refresh(), 400 + Math.random() * 600);
+        }).subscribe(status => {
+          if (!active) return;
+          setQueueConnected(status === "SUBSCRIBED");
+          if (status === "SUBSCRIBED") void refresh();
+        });
       return () => {
+        active = false;
         window.clearTimeout(timer);
         void client.removeChannel(channel);
       };
     } catch {
-      // The fallback timer also handles a missing Realtime connection.
+      // The disconnected-worker fallback covers missing Realtime credentials.
     }
-  }, [workerAvailable, pageVisible, refresh]);
+  }, [deviceId, workerAvailable, refresh]);
 
   useEffect(() => {
-    if (!pageVisible) return;
     const delay = refreshInterval({
       visible: pageVisible, loaded: Boolean(deviceId), waiting: waitingForAnswer,
-      workerOnline, connected: realtimeConnected,
+      workerOnline, connected: realtimeConnected && (!workerAvailable || queueConnected),
     });
     if (!delay) return;
     const timer = window.setInterval(() => {
-      if (!refreshFlightRef.current && !document.hidden) void refresh();
+      if (!refreshFlightRef.current && (!document.hidden || workerOnline)) void refresh();
     }, delay);
     return () => window.clearInterval(timer);
-  }, [deviceId, pageVisible, waitingForAnswer, workerOnline, realtimeConnected, refresh]);
+  }, [deviceId, pageVisible, waitingForAnswer, workerOnline, workerAvailable, realtimeConnected, queueConnected, refresh]);
 
   useEffect(() => {
     const syncHash = () => {

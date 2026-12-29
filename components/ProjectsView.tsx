@@ -2,24 +2,28 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import {
   ArrowLeft, ArrowUp, ChevronRight, Clock3, FolderOpen, RefreshCw, Star, ThumbsDown, ThumbsUp,
 } from "lucide-react";
-import { MODE_ORDER, MODES, PRICES, REPORT_REASONS, type Mode } from "@/lib/config";
+import { PRICES, REPORT_REASONS } from "@/lib/config";
 import { applyProjectEdit, type ProjectEdit } from "@/lib/optimistic";
-import type { ProjectDetail, ProjectMessage, ProjectThread } from "@/lib/types";
+import type { ProjectDetail, ProjectMessage, ProjectThread, ReplyPreference } from "@/lib/types";
 import { ago, formatDate } from "@/lib/utils";
-import { AnswerImage, AnswerTools } from "./AnswerTools";
+import { AnswerImage } from "./AnswerTools";
+import { AttachmentPreview, LockedMessage, MediaButtons, PreferencePicker, PromptMedia } from "./MessageTools";
+import { mediaMode, preferenceText, promptCaption, promptLabel, type Attachment } from "@/lib/messages";
 import { Choice } from "./Motion";
 import { Modal } from "./Ui";
 import { ConfirmDialog, EmptyState, Loading, PageIntro, usePageAction, type PageProps } from "./SecondaryUi";
 
-type UnsentRequest = { text: string; mode: Mode };
+type UnsentRequest = { text: string; mode: ReplyPreference; file?: Attachment };
 
 type DraftStore = {
   drafts: Record<string, string>;
   setDrafts: Dispatch<SetStateAction<Record<string, string>>>;
   unsent: Record<string, UnsentRequest | undefined>;
   setUnsent: Dispatch<SetStateAction<Record<string, UnsentRequest | undefined>>>;
-  modes: Record<string, Mode>;
-  setModes: Dispatch<SetStateAction<Record<string, Mode>>>;
+  files: Record<string, Attachment | undefined>;
+  setFiles: Dispatch<SetStateAction<Record<string, Attachment | undefined>>>;
+  modes: Record<string, ReplyPreference>;
+  setModes: Dispatch<SetStateAction<Record<string, ReplyPreference>>>;
 };
 
 // Project thread and message IDs are unique. Keep text drafts in memory
@@ -27,8 +31,9 @@ type DraftStore = {
 export function useProjectDrafts() {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [unsent, setUnsent] = useState<Record<string, UnsentRequest | undefined>>({});
-  const [modes, setModes] = useState<Record<string, Mode>>({});
-  return { drafts, setDrafts, unsent, setUnsent, modes, setModes };
+  const [files, setFiles] = useState<Record<string, Attachment | undefined>>({});
+  const [modes, setModes] = useState<Record<string, ReplyPreference>>({});
+  return { drafts, setDrafts, unsent, setUnsent, modes, setModes, files, setFiles };
 }
 
 interface ProjectsProps extends PageProps {
@@ -89,14 +94,13 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
 }) {
   const [confirmed, setDetail] = useState<ProjectDetail | null>(null);
   const [pending, setPending] = useState<ProjectEdit | null>(null);
-  const { drafts, setDrafts, unsent, setUnsent, modes, setModes } = store;
+  const { drafts, setDrafts, unsent, setUnsent, modes, setModes, files, setFiles } = store;
   const detail = confirmed && pending ? applyProjectEdit(confirmed, pending) : confirmed;
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
   const [thread, setThread] = useState<string | null>(null);
   const [threadTitle, setThreadTitle] = useState("");
   const [dialog, setDialog] = useState<"delete" | "block" | "new" | null>(null);
-  const [ageChoice, setAgeChoice] = useState<{ id: string; mode: Mode } | null>(null);
   const [report, setReport] = useState<{ messageId: string; reason: string; block: boolean } | null>(null);
   const { busy, run } = usePageAction({ act, notify });
   const list = useRef<HTMLDivElement>(null);
@@ -113,7 +117,9 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
   const threadId = activeThread?.id;
   const messages = (detail?.messages ?? []).filter((message) => message.thread_id === threadId);
   const draft = threadId ? drafts[threadId] ?? "" : "";
-  const draftMode = threadId ? modes[threadId] ?? "normal" : "normal";
+  const draftMode = threadId ? modes[threadId] ?? "any" : "any";
+  const file = threadId ? files[threadId] : undefined;
+  const setFile = (key: string, value?: Attachment) => setFiles(current => ({ ...current, [key]: value }));
   const failed = threadId ? unsent[threadId] : undefined;
   const used = state.device.daily_date === new Date().toISOString().slice(0, 10) ? state.device.daily_multimodal_used : 0;
   const quota = state.device.daily_multimodal_limit;
@@ -159,6 +165,7 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
     if (result) {
       if (action === "project_answer") {
         setDrafts((current) => ({ ...current, [String(payload.messageId)]: "" }));
+        setFile(String(payload.messageId));
       }
       setDetail((current) => current && applyProjectEdit(current, edit, result));
     }
@@ -167,12 +174,14 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
   }
 
   async function send() {
-    if (busy || !draft.trim() || !threadId || !active) return;
+    if (busy || (!draft.trim() && !file) || !threadId || !active) return;
     nearEnd.current = true;
     setDrafts((current) => ({ ...current, [threadId]: "" }));
-    setModes((current) => ({ ...current, [threadId]: "normal" }));
-    const result = await change("project_send", { threadId, text: draft.trim(), mode: draftMode });
-    if (!result) setUnsent((current) => ({ ...current, [threadId]: { text: draft, mode: draftMode } }));
+    setModes((current) => ({ ...current, [threadId]: "any" }));
+    setFile(threadId);
+    const result = await change("project_send", { ...file, threadId, text: promptLabel(draft, file),
+      mode: mediaMode(file), preference: draftMode });
+    if (!result) setUnsent((current) => ({ ...current, [threadId]: { text: draft, mode: draftMode, file } }));
   }
 
   async function createThread() {
@@ -189,20 +198,12 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
     setReport({ messageId, reason: reasons[0], block: false });
   }
 
-  function chooseMode(key: string, mode: Mode) {
-    if (MODES[mode].adult && !state.device.adult) {
-      setAgeChoice({ id: key, mode });
-    } else {
-      setModes((current) => ({ ...current, [key]: mode }));
-    }
-  }
-
   function renderReply(message: ProjectMessage) {
     if (message.id === "sending") return <span role="status" className="sec-field-hint">正在发送…</span>;
     if (message.status === "cancelled") return <p className="sec-muted-note">请求已取消</p>;
     if (message.status === "answered") {
       return (
-        <div className="answer-block">
+        <div className="answer-block" data-mine={!isOwner}>
           <div className="answer-meta">
             <strong>{isOwner ? project?.partner_name : "我的回答"}</strong>
             {message.answered_at && <time dateTime={message.answered_at}>{formatDate(message.answered_at)}</time>}
@@ -210,6 +211,7 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
           {(message.answer_text || message.answer_speech_text) && (
             <p className="answer-text">{message.answer_text || message.answer_speech_text}</p>
           )}
+          {message.media_locked && <LockedMessage />}
           {message.answer_image_url && <div className="answer-media">
             <AnswerImage src={message.answer_image_url} alt="项目回答图片" blur={message.is_seed} />
           </div>}
@@ -253,19 +255,10 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
       </div>
     );
     const text = drafts[message.id] ?? "";
-    const canUseMedia = !state.device.restricted && message.mode !== "normal";
-    const replyMode = canUseMedia
-      ? modes[message.id] ?? (MODES[message.mode].adult && !state.device.adult ? "normal" : message.mode)
-      : "normal";
+    const replyFile = files[message.id];
     return (
       <div className="sec-answer-box">
-        {canUseMedia && <div className="sec-mode-pills" role="group" aria-label="回复方式">
-          {(["normal", message.mode] as const).map((mode) => <Choice group={message.id} type="button" key={mode} disabled={!!busy}
-            aria-pressed={replyMode === mode} onClick={() => chooseMode(message.id, mode)}>
-            {MODES[mode].shortLabel}
-          </Choice>)}
-        </div>}
-        {replyMode === "normal" ? <>
+          <AttachmentPreview file={replyFile} remove={() => setFile(message.id)} disabled={!!busy} />
           <textarea className="textarea" maxLength={2000} value={text} rows={3}
             aria-label="项目回复" placeholder="回复这条委托…" disabled={!!busy}
             onChange={(event) => {
@@ -273,18 +266,15 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
               setDrafts((current) => ({ ...current, [message.id]: value }));
             }} />
           <div className="sec-answer-actions">
+            <MediaButtons device={state.device} act={act} notify={notify}
+              disabled={!!busy} setFile={file => setFile(message.id, file)} />
             <span>{text.length}/2000</span>
-            <button type="button" className="pill-btn small" disabled={!!busy || !text.trim()}
-              onClick={() => void change("project_answer", { messageId: message.id, text: text.trim() })}>
+            <button type="button" className="pill-btn small" disabled={!!busy || (!text.trim() && !replyFile)}
+              onClick={() => void change("project_answer", { ...replyFile, messageId: message.id, text: text.trim(),
+                secs: replyFile?.durationSecs ?? (replyFile?.drawMs ? replyFile.drawMs / 1000 : undefined) })}>
               发送回复
             </button>
           </div>
-        </> : <AnswerTools key={message.id} question={message} notify={notify} project busy={!!busy}
-          onSubmit={async ({ durationSecs, drawMs, ...payload }) => {
-            await change("project_answer", {
-              ...payload, messageId: message.id, secs: durationSecs ?? (drawMs ? drawMs / 1000 : undefined),
-            }, "回复已送达");
-          }} />}
         <button type="button" className="text-btn" onClick={() => reportMessage(message.id)}
           disabled={!!busy}>举报问题</button>
       </div>
@@ -335,10 +325,11 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
             const original = posting ? confirmed?.messages.find((item) => item.id === message.id) : null;
             return (
             <article key={message.id} className="chat-turn">
-              <div className="message-user">
-                <div className="user-bubble">{message.text}</div>
+              <div className="message-user" data-mine={isOwner}>
+                <PromptMedia message={message} conceal={!isOwner} />
+                {promptCaption(message) && <div className="user-bubble">{promptCaption(message)}</div>}
                 <div className="mode-chip">
-                  {message.is_seed && "首次问答 · "}{MODES[message.mode].shortLabel} · {formatDate(message.created_at)}
+                  {message.is_seed && "首次问答 · "}{preferenceText(message, !isOwner) && preferenceText(message, !isOwner) + " · "}{formatDate(message.created_at)}
                 </div>
               </div>
               <div hidden={posting}>{renderReply(original ?? message)}</div>
@@ -352,13 +343,10 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
           {failed && <button type="button" className="failed-draft" disabled={!!busy} onClick={() => {
             setDrafts((current) => ({ ...current, [threadId]: failed.text }));
             setModes((current) => ({ ...current, [threadId]: failed.mode }));
-            setUnsent((current) => ({ ...current, [threadId]: draft ? { text: draft, mode: draftMode } : undefined }));
-          }}>恢复未发送的{MODES[failed.mode].shortLabel}草稿</button>}
-          <div className="sec-mode-pills" role="group" aria-label="项目回复模式">
-            {MODE_ORDER.map((mode) => <Choice group="项目回复模式" key={mode} type="button" aria-pressed={draftMode === mode}
-              disabled={!!busy || (mode !== "normal" && state.device.restricted)}
-              onClick={() => chooseMode(threadId, mode)}>{MODES[mode].shortLabel}</Choice>)}
-          </div>
+            setFile(threadId, failed.file);
+            setUnsent((current) => ({ ...current, [threadId]: draft || file ? { text: draft, mode: draftMode, file } : undefined }));
+          }}>恢复未发送的草稿</button>}
+          <AttachmentPreview file={file} remove={() => setFile(threadId)} />
           <div className="sec-composer-row">
             <textarea value={draft} rows={2} maxLength={200} readOnly={threadId === "creating"} aria-label="项目请求"
               onChange={(event) => {
@@ -372,29 +360,23 @@ function ProjectConversation({ state, act, notify, id, onBack, store }: PageProp
                   if (!event.repeat) void send();
                 }
               }}
-              placeholder={draftMode === "normal" ? "继续提问…" : `描述你需要的${MODES[draftMode].shortLabel}…`} />
-            <button type="button" className="send-btn" disabled={!draft.trim() || !!busy}
+              placeholder={file ? "补充一句话（选填）" : "继续提问…"} />
+            <button type="button" className="send-btn" disabled={(!draft.trim() && !file) || !!busy}
               onClick={() => void send()} aria-label="发送项目请求">
               <ArrowUp size={19} />
             </button>
           </div>
           <div className="sec-composer-foot">
-            <span>{draftMode !== "normal" && `仅本次 · 今日额度已用 ${used}/${quota}`}</span>
+            <MediaButtons device={state.device} act={act} notify={notify} disabled={!!busy}
+              setFile={file => setFile(threadId, file)} />
+            <PreferencePicker value={draftMode} disabled={!!busy}
+              change={mode => setModes(current => ({ ...current, [threadId]: mode }))} />
+            <span className="composer-spacer" />
+            {file && <span>今日 {used}/{quota}</span>}
             <span>{draft.length}/200</span>
           </div>
         </div>
       ) : project && !active ? <p className="sec-muted-note">项目已结束，仅可查看历史记录。</p> : null}
-
-      {ageChoice && <ConfirmDialog title="确认已满 18 周岁" label="我已满 18 周岁" busy={!!busy}
-        onClose={() => setAgeChoice(null)}
-        onConfirm={async () => {
-          const previous = modes[ageChoice.id] ?? "normal";
-          setModes((current) => ({ ...current, [ageChoice.id]: ageChoice.mode }));
-          setAgeChoice(null);
-          if (!await run("set_adult")) setModes((current) => ({ ...current, [ageChoice.id]: previous }));
-        }}>
-        <p>图片和语音消息仅对成年人开放。确认后无法在设置中撤销。</p>
-      </ConfirmDialog>}
 
       {dialog === "new" && <Modal open title="新建对话" dismissible={!busy} onClose={() => setDialog(null)}>
         <p>新建对话需 {PRICES.newProjectThread} 算力，当前余额 {state.device.credits} 算力。</p>

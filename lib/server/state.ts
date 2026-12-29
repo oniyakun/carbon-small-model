@@ -13,10 +13,11 @@ import type {
   NotificationRecord,
   ProjectSummary,
   QuestionRecord,
+  PromptContent,
 } from "../types";
 import type { Mode } from "../config";
 
-type DbQuestion = {
+type DbQuestion = PromptContent & {
   id: string;
   room_id: string;
   device_id: string;
@@ -125,8 +126,14 @@ export function buildAnswerRecord(
 export function toQuestionRecord(
   question: DbQuestion,
   answer: AnswerRecord | null,
+  viewer: Pick<DeviceRow, "adult" | "restricted">,
 ): QuestionRecord {
+  const lock = !viewer.adult || viewer.restricted;
   return {
+    request_image_url: lock ? null : question.request_image_url,
+    request_audio_url: lock ? null : question.request_audio_url,
+    request_locked: lock && !!(question.request_image_url || question.request_audio_url),
+    reply_preference: question.reply_preference ?? question.mode,
     id: question.id,
     room_id: question.room_id,
     text: question.text,
@@ -140,16 +147,9 @@ export function toQuestionRecord(
     expires_at: question.expires_at,
     reward: question.reward,
     assigned_device_id: question.assigned_device_id,
-    answer,
+    answer: lock && answer && (answer.image_url || answer.audio_url)
+      ? { ...answer, image_url: null, audio_url: null, media_locked: true } : answer,
   };
-}
-
-async function expireStale(supabase: SupabaseClient) {
-  const now = new Date().toISOString();
-  await Promise.all([
-    supabase.from("questions").update({ status: "expired" }).eq("status", "queued").lt("expires_at", now),
-    supabase.from("questions").update({ status: "expired" }).eq("status", "assigned").lt("deadline", now),
-  ]);
 }
 
 async function claimIfAvailable(
@@ -157,13 +157,9 @@ async function claimIfAvailable(
   deviceId: string,
   online: boolean,
   currentQuestionId: string | null,
-  modes: Mode[],
 ) {
   if (!online || currentQuestionId) return;
-  const { data } = await supabase.rpc("claim_next_question", {
-    p_device: deviceId,
-    p_modes: modes,
-  });
+  const { data } = await supabase.rpc("claim_prompt", { p_device: deviceId }).throwOnError();
   const asker = data?.[0]?.device_id;
   if (asker) after(() => broadcastRefresh([asker]));
 }
@@ -179,7 +175,7 @@ export async function buildAppState(
     supabase.from("worker_sessions").select("*").eq("device_id", deviceId).maybeSingle().throwOnError(),
     supabase.from("devices").update({ last_seen: new Date().toISOString() })
       .eq("id", deviceId).select(PUBLIC_DEVICE_COLUMNS).single().throwOnError(),
-    expireStale(supabase),
+    supabase.rpc("expire_prompts").throwOnError(),
   ]);
   let session = worker.data;
   if (!session) {
@@ -223,7 +219,6 @@ export async function buildAppState(
       deviceId,
       workerOnline,
       (session?.current_question_id as string | null) ?? null,
-      workerModes,
     );
   }
 
@@ -352,7 +347,7 @@ export async function buildAppState(
   }
 
   const questions: QuestionRecord[] = dbQuestions.map((question) =>
-    toQuestionRecord(question, answerByQuestion.get(question.id) ?? null),
+    toQuestionRecord(question, answerByQuestion.get(question.id) ?? null, device),
   );
 
   let currentQuestion: QuestionRecord | null = null;
@@ -361,6 +356,7 @@ export async function buildAppState(
     currentQuestion = toQuestionRecord(
       currentDb,
       answerByQuestion.get(currentDb.id) ?? null,
+      device,
     );
   }
 
@@ -415,7 +411,7 @@ export async function buildAppState(
       }
       workerContext = contextDbQuestions
         .map((question) =>
-          toQuestionRecord(question, contextAnswerByQuestion.get(question.id) ?? null),
+          toQuestionRecord(question, contextAnswerByQuestion.get(question.id) ?? null, device),
         )
         .sort(
           (left, right) => Date.parse(left.created_at) - Date.parse(right.created_at),

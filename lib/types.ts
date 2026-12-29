@@ -39,6 +39,7 @@ export interface AnswerRecord {
   duration_secs: number | null;
   draw_ms: number | null;
   blur: boolean;
+  media_locked?: boolean;
   is_demo: boolean;
   super_count: number;
   up_count: number;
@@ -48,7 +49,16 @@ export interface AnswerRecord {
   created_at: string;
 }
 
-export interface QuestionRecord {
+export type ReplyPreference = Mode | "any";
+
+export interface PromptContent {
+  request_image_url?: string | null;
+  request_audio_url?: string | null;
+  request_locked?: boolean;
+  reply_preference?: ReplyPreference | null;
+}
+
+export interface QuestionRecord extends PromptContent {
   id: string;
   room_id: string;
   text: string;
@@ -98,7 +108,7 @@ export interface ProjectThread {
   archived: boolean;
 }
 
-export interface ProjectMessage {
+export interface ProjectMessage extends PromptContent {
   id: string;
   project_id: string;
   thread_id: string;
@@ -109,6 +119,7 @@ export interface ProjectMessage {
   status: "pending" | "answered" | "cancelled";
   answer_text: string | null;
   answer_image_url: string | null;
+  media_locked?: boolean;
   answer_audio_url: string | null;
   answer_speech_text: string | null;
   answer_voice_effect: number;

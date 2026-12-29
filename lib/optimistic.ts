@@ -1,18 +1,10 @@
 import type { AppState, AnswerRecord, DeviceRow, ProjectDetail, ProjectMessage, ProjectSummary, ProjectThread, QuestionRecord } from "./types";
 import type { Mode } from "./config";
+import { queueSeconds } from "./queue.ts";
 
 type Payload = Record<string, unknown>;
 
-// Each tap changes one skill. A failed earlier tap must not be included
-// again when the next tap is serialized into the server's full modes array.
-export function workerModes(modes: Mode[], payload: Payload): Mode[] {
-  const mode = payload.mode as Mode | undefined;
-  if (!mode) return modes;
-  return payload.enabled ? Array.from(new Set([...modes, mode])) : modes.filter((item) => item !== mode);
-}
-
-// Only keep the data needed to derive a pending view. Uploaded media and
-// transfer codes should not be retained in the queue of UI changes.
+// Pending chat attachments move into the message preview until the upload returns a URL.
 export type Change = {
   action: string;
   payload: Payload;
@@ -84,13 +76,17 @@ export function applyChange(state: AppState, change: Change, result?: Payload): 
         room_id: String(result?.roomId ?? p.roomId ?? id),
         text: String(p.text),
         mode: p.mode as Mode,
+        reply_preference: p.preference as QuestionRecord["reply_preference"],
+        request_image_url: (result?.imageUrl ?? p.imageDataUrl) as string | undefined,
+        request_audio_url: (result?.audioUrl ?? p.audioDataUrl) as string | undefined,
         thinking_level: Number(p.level),
         status: "queued",
-        created_at: at,
+        created_at: typeof result?.expiresAt === "string"
+          ? new Date(Date.parse(result.expiresAt) - queueSeconds(Number(p.level)) * 1000).toISOString() : at,
         assigned_at: null,
         answered_at: null,
         deadline: null,
-        expires_at: new Date(Date.parse(at) + 30 * 60_000).toISOString(),
+        expires_at: String(result?.expiresAt ?? new Date(Date.parse(at) + queueSeconds(Number(p.level)) * 1000).toISOString()),
         reward: cost,
       };
       return { ...base, room_id: question.room_id, questions: [question, ...state.questions] };
@@ -102,7 +98,7 @@ export function applyChange(state: AppState, change: Change, result?: Payload): 
     case "toggle_worker": {
       const online = Boolean(p.online);
       const modes = Array.isArray(result?.modes) ? result.modes as Mode[]
-        : workerModes(base.worker.modes, p);
+        : base.worker.modes;
       return {
         ...base,
         worker: { ...base.worker, online, modes,
@@ -207,6 +203,9 @@ export function applyProjectEdit(detail: ProjectDetail, edit: ProjectEdit, recei
       id: "sending", project_id: detail.project.id, thread_id: String(p.threadId),
       role: "owner", sender_device_id: sender, mode: p.mode as Mode, status: "pending",
       text: String(p.text), created_at: at, answered_at: null, rating: null, super_count: 0,
+      reply_preference: p.preference as ProjectMessage["reply_preference"],
+      request_image_url: p.imageDataUrl as string | undefined,
+      request_audio_url: p.audioDataUrl as string | undefined,
       answer_text: null, answer_image_url: null, answer_audio_url: null, answer_speech_text: null,
       answer_voice_effect: 0, answer_secs: null, is_seed: false,
     };
