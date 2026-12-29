@@ -65,7 +65,7 @@ export function RoleSwitch({ role, go, compact = false }: RoleProps & { compact?
   );
 }
 
-export function Navigation({ role, go, view, state, roomId, openChat, openProjects, mobile, close, onAccount, older }: RoleProps & {
+export function Navigation({ role, go, view, state, roomId, openChat, openProjects, mobile, close, onAccount, onAnswer, older }: RoleProps & {
   view: ViewName;
   state: AppState;
   roomId: string | null;
@@ -74,16 +74,28 @@ export function Navigation({ role, go, view, state, roomId, openChat, openProjec
   mobile: boolean;
   close: () => void;
   onAccount: () => void;
+  onAnswer: (questionId: string, notificationId: string) => void;
   older?: { busy: boolean; load: () => void };
 }) {
   const reduce = useReducedMotion();
   const rooms = useMemo(() => {
-    const map = new Map<string, { id: string; title: string; updated: string }>();
-    for (const q of [...state.questions].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))) {
-      map.set(q.room_id, { id: q.room_id, title: map.get(q.room_id)?.title ?? q.text, updated: q.created_at });
+    const map = new Map<string, { id: string; title: string; updated: number; unread?: { question: string; notice: string } }>();
+    const unread = new Map<string, string>();
+    for (const entry of state.notifications) {
+      const question = entry.data?.questionId;
+      if (entry.kind === "answer" && !entry.read_at && typeof question === "string") unread.set(question, entry.id);
     }
-    return [...map.values()].sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
-  }, [state.questions]);
+    for (const q of [...state.questions].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))) {
+      const room = map.get(q.room_id);
+      const time = Date.parse(q.answered_at || q.answer?.created_at || q.created_at);
+      const notice = unread.get(q.id);
+      map.set(q.room_id, {
+        id: q.room_id, title: room?.title ?? q.text, updated: Math.max(room?.updated ?? 0, time),
+        unread: notice ? { question: q.id, notice } : room?.unread,
+      });
+    }
+    return [...map.values()].sort((a, b) => b.updated - a.updated);
+  }, [state.questions, state.notifications]);
   const jobs = state.projects.filter((p) => p.role === "worker" && p.pending_count && p.status === "active");
   const tasks = jobs.reduce((total, p) => total + p.pending_count, 0);
   const updates = state.notifications.filter((item) => item.kind === "follow_up" && !item.read_at).length;
@@ -129,9 +141,11 @@ export function Navigation({ role, go, view, state, roomId, openChat, openProjec
               const current = view === "ask" && roomId === room.id;
               return (
                 <button key={room.id} className={cn("drawer-item sidebar-room", current && "active")}
-                  aria-current={current ? "page" : undefined} onClick={() => openChat(room.id)} title={room.title}>
+                  aria-current={current ? "page" : undefined}
+                  onClick={() => room.unread ? onAnswer(room.unread.question, room.unread.notice) : openChat(room.id)} title={room.title}>
                   {current && <Selection group="sidebar-ask" />}
                   <span className="truncate">{room.title}</span>
+                  {room.unread && <span className="room-unread-dot" role="img" aria-label="有新回复" />}
                 </button>
               );
             })}

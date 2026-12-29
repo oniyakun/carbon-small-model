@@ -114,8 +114,8 @@
   animation: thought-breathe 1.65s ease-in-out infinite;
 }
 .thought-label { color: var(--mute); font-size: 14px; font-weight: 500; }
-.queue-note { color: var(--faint); font-size: 12px; }
-.chat-wait-card button { font-size: 13px; }
+.chat-wait-card .cancel-question { color: var(--mute); font-size: 13px; min-height: 34px; }
+.chat-wait-card .cancel-question:hover { color: var(--ink); }
 @supports (background-clip: text) {
   @media (prefers-reduced-motion: no-preference) {
     .thought-label {

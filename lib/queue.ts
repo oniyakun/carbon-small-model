@@ -1,24 +1,32 @@
-import type { QuestionRecord } from "./types";
+import type { AppState, QuestionRecord } from "./types";
 
-export function queueSeconds(level: number) {
-  return [30, 45, 60, 75, 90][level - 1] ?? 60;
+export function isWaiting(q: Pick<QuestionRecord, "status" | "answer">) {
+  return !q.answer && (q.status === "queued" || q.status === "assigned");
 }
 
-// Older sessions can contain a 30-minute expiry. Bound it using the original
-// send time. Once a worker claims a question only the answer deadline matters.
-export function questionCutoff(q: Pick<QuestionRecord, "status" | "created_at" | "thinking_level" | "expires_at" | "deadline">) {
-  if (q.status === "assigned" && q.deadline) {
-    const answerEnd = Date.parse(q.deadline);
-    if (Number.isFinite(answerEnd)) return answerEnd;
-  }
-  if (q.status !== "queued" && q.status !== "assigned") return Infinity;
-  const max = Date.parse(q.created_at) + queueSeconds(q.thinking_level) * 1000;
-  const expires = Date.parse(q.expires_at);
-  if (!Number.isFinite(max)) return Number.isFinite(expires) ? expires : 0;
-  return Number.isFinite(expires) ? Math.min(max, expires) : max;
+export function assignmentDeadline(q: Pick<QuestionRecord, "status" | "deadline">) {
+  if (q.status !== "assigned" || !q.deadline) return Infinity;
+  const end = Date.parse(q.deadline);
+  return Number.isFinite(end) ? end : Infinity;
 }
 
-export function expirePending(questions: QuestionRecord[], time: number) {
-  if (!questions.some(q => questionCutoff(q) <= time)) return questions;
-  return questions.map(q => questionCutoff(q) <= time ? { ...q, status: "expired" as const } : q);
+// The newest page can contain a reply to a much older question. Fresh rows
+// supersede every copy cached while paging through earlier conversations.
+export function keepArchive(previous: AppState | null, next: AppState): AppState {
+  if (!previous?.archive || !next.moreQuestions || previous.device.id !== next.device.id ||
+      previous.device.adult !== next.device.adult || previous.device.restricted !== next.device.restricted) return next;
+  const ids = new Set(next.questions.map(q => q.id));
+  const old = previous.questions.filter(q => !ids.has(q.id) && !q.id.startsWith("sending:"));
+  return { ...next, questions: next.questions.concat(old), archive: previous.archive };
+}
+
+export function appendHistory(base: AppState, rows: QuestionRecord[], more?: boolean): AppState {
+  const ids = new Set(base.questions.map(q => q.id));
+  const finished = new Map(rows.filter(q => q.answer || q.status === "cancelled").map(q => [q.id, q]));
+  const current = base.questions.map(q => isWaiting(q) ? finished.get(q.id) ?? q : q);
+  const cursor = base.archive?.cursor ?? base.questions.at(-1)?.id;
+  return { ...base,
+    questions: current.concat(rows.filter(q => !ids.has(q.id))),
+    archive: { cursor: more === undefined ? cursor : rows.at(-1)?.id, more: more ?? base.archive?.more ?? !!base.moreQuestions },
+  };
 }

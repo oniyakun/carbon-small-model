@@ -211,9 +211,10 @@ export function TokenView({ state, act, notify }: PageProps) {
   );
 }
 
-export function NotificationsView({ state, act, notify, initialId, onFollowUp }: PageProps & {
+export function NotificationsView({ state, act, notify, initialId, onFollowUp, onAnswer }: PageProps & {
   initialId?: string | null;
   onFollowUp: (item: FollowUp) => void;
+  onAnswer: (questionId: string, notificationId: string) => void;
 }) {
   const { busy, run } = usePageAction({ act, notify });
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -255,6 +256,7 @@ export function NotificationsView({ state, act, notify, initialId, onFollowUp }:
         title={unreadOnly ? "没有未读通知" : "暂时没有通知"} text="收到新回答、项目消息或赞时，会在这里提醒你。" />}
       {list.map((item) => {
         const followUp = getFollowUp(item);
+        const answerQuestion = item.kind === "answer" ? item.data?.questionId : undefined;
         const reportId = item.data?.reportId;
         const reported = item.kind === "report_upheld" ||
           (["answer_reported", "question_reported", "project_reported"].includes(item.kind) && !reviewed.has(reportId));
@@ -271,6 +273,8 @@ export function NotificationsView({ state, act, notify, initialId, onFollowUp }:
               </header>
               <p>{item.body}</p>
               <div className="sec-reply-actions">
+                {typeof answerQuestion === "string" && <button type="button" className="view-follow-up"
+                  onClick={() => onAnswer(answerQuestion, item.id)}>查看回答 <ChevronRight size={14} /></button>}
                 {followUp && <button type="button" className="view-follow-up"
                   onClick={() => onFollowUp(followUp)}>查看后续 <ChevronRight size={14} /></button>}
                 {!item.read_at && <button type="button" disabled={!!busy}

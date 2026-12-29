@@ -241,10 +241,15 @@ export const ChatMessage = memo(function ChatMessage({
             )}
           </motion.div>
         </motion.div>
+      ) : question.status === "cancelled" && question.cancelled_at ? (
+        <div className="chat-expired">
+          <Ban size={15} aria-hidden="true" />
+          <span>已取消回答{question.cancel_refund ? `，已退回 ${question.cancel_refund} 算力` : "，已接题不退算力"}</span>
+        </div>
       ) : question.status === "expired" ? (
         <div className="chat-expired">
           <Ban size={15} aria-hidden="true" />
-          <span>{question.assigned_at ? "回答超时，这次没能等到回复。" : "排队结束，暂时没人接题。"}</span>
+          <span>这道历史问题已结束，没有收到回答。</span>
         </div>
       ) : null}
     </article>

@@ -3,6 +3,7 @@ export const ledgerLabels: Record<string, string> = {
   ask_photo: "图片提问",
   ask_draw: "绘画提问",
   ask_voice: "语音提问",
+  question_cancel_refund: "取消提问退回",
   answer_normal: "文字回答奖励",
   answer_photo: "图片回答奖励",
   answer_draw: "绘画回答奖励",

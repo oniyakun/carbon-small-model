@@ -30,10 +30,13 @@ function actionCost(action: string, p: Payload, state: AppState) {
 }
 
 async function post(action: string, payload: Payload, deviceId: string) {
+  const body = JSON.stringify({ action, payload });
   const response = await fetch("/api/action", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-CSM-Device": deviceId },
-    body: JSON.stringify({ action, payload }),
+    body,
+    // Let a small in-flight prompt finish when the user navigates away.
+    keepalive: action === "ask" && new TextEncoder().encode(body).byteLength < 60_000,
     signal: AbortSignal.timeout(45_000),
   });
   if (response.status === 413) throw new Error("文件太大了，请换一个试试。");
@@ -67,7 +70,8 @@ export function useActions({
     const current = latest.current;
     if (!current) throw new Error("正在连接，请稍后再试");
     const { localId, ...payload } = input;
-    const read = action === "ranking" || action === "project_get" || action === "create_share" || action === "older_questions";
+    const read = action === "ranking" || action === "project_get" || action === "create_share" ||
+      action === "older_questions" || action === "answer_room";
     const key = mutationKey(action, input);
     const prev = lanes.current.get(key);
     const identity = ["login_code", "logout_code", "erase_all"].includes(action);

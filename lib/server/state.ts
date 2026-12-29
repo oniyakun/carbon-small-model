@@ -32,7 +32,9 @@ type DbQuestion = PromptContent & {
   created_at: string;
   assigned_at: string | null;
   answered_at: string | null;
-  expires_at: string;
+  expires_at: string | null;
+  cancelled_at: string | null;
+  cancel_refund: number;
 };
 
 type DbAnswer = {
@@ -146,6 +148,8 @@ export function toQuestionRecord(
     answered_at: question.answered_at,
     deadline: question.deadline,
     expires_at: question.expires_at,
+    cancelled_at: question.cancelled_at,
+    cancel_refund: question.cancel_refund,
     reward: question.reward,
     assigned_device_id: question.assigned_device_id,
     answer: lock && answer && (answer.image_url || answer.audio_url)
@@ -154,13 +158,21 @@ export function toQuestionRecord(
 }
 
 export async function olderQuestions(db: SupabaseClient, viewer: DeviceRow, cursor: string) {
-  const { data: anchor } = await db.from("questions").select("id,created_at")
-    .eq("device_id", viewer.id).eq("id", cursor).maybeSingle().throwOnError();
-  if (!anchor) return { questions: [], more: false };
-  const { data } = await db.from("questions").select("*").eq("device_id", viewer.id)
-    .or(`created_at.lt.${anchor.created_at},and(created_at.eq.${anchor.created_at},id.lt.${anchor.id})`)
-    .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(61).throwOnError();
-  const records = (data ?? []).slice(0, 60) as DbQuestion[];
+  const { data } = await db.rpc("prompt_feed", { p_device: viewer.id, p_cursor: cursor }).throwOnError();
+  return loadPromptRecords(db, viewer, (data ?? []) as DbQuestion[], 60);
+}
+
+export async function roomForQuestion(db: SupabaseClient, viewer: DeviceRow, questionId: string) {
+  const { data: target } = await db.from("questions").select("room_id")
+    .eq("device_id", viewer.id).eq("id", questionId).maybeSingle().throwOnError();
+  if (!target) return null;
+  const { data } = await db.from("questions").select("*").eq("device_id", viewer.id).eq("room_id", target.room_id)
+    .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(100).throwOnError();
+  return loadPromptRecords(db, viewer, data as DbQuestion[], 100);
+}
+
+async function loadPromptRecords(db: SupabaseClient, viewer: DeviceRow, data: DbQuestion[], limit: number) {
+  const records = data.slice(0, limit);
   if (!records.length) return { questions: [], more: false };
   const { data: raw } = await db.from("answers").select("*").in("question_id", records.map(q => q.id)).throwOnError();
   const answers = (raw ?? []) as DbAnswer[];
@@ -182,16 +194,24 @@ export async function olderQuestions(db: SupabaseClient, viewer: DeviceRow, curs
     more: data.length > records.length };
 }
 
-async function claimIfAvailable(
-  supabase: SupabaseClient,
-  deviceId: string,
-  online: boolean,
-  currentQuestionId: string | null,
-) {
-  if (!online || currentQuestionId) return;
-  const { data } = await supabase.rpc("claim_prompt", { p_device: deviceId }).throwOnError();
-  const asker = data?.[0]?.device_id;
-  if (asker) after(() => broadcastRefresh([asker]));
+type WorkerState = {
+  online: boolean;
+  modes: Mode[];
+  current_question_id: string | null;
+  claimed_owner: string | null;
+  requeued: string[];
+};
+
+export async function syncWorker(db: SupabaseClient, deviceId: string, start: boolean, claim = true) {
+  const { data } = await db.rpc("sync_worker", {
+    p_device: deviceId, p_start: start, p_claim: claim,
+  }).throwOnError();
+  const session = data as WorkerState;
+  const changed = new Set(session.requeued);
+  if (session.claimed_owner) changed.add(session.claimed_owner);
+  if (start) changed.add(deviceId);
+  if (changed.size) after(() => broadcastRefresh([...changed], session.requeued.length > 0));
+  return session;
 }
 
 export async function buildAppState(
@@ -201,66 +221,15 @@ export async function buildAppState(
   const supabase = createAdminClient();
   const deviceId = deviceInput.id;
 
-  const [worker, deviceResult] = await Promise.all([
-    supabase.from("worker_sessions").select("*").eq("device_id", deviceId).maybeSingle().throwOnError(),
+  const [currentSession, deviceResult] = await Promise.all([
+    syncWorker(supabase, deviceId, false, options.claim !== false),
     supabase.from("devices").update({ last_seen: new Date().toISOString() })
       .eq("id", deviceId).select(PUBLIC_DEVICE_COLUMNS).single().throwOnError(),
-    supabase.rpc("expire_prompts").throwOnError(),
   ]);
-  let session = worker.data;
-  if (!session) {
-    const inserted = await supabase
-      .from("worker_sessions")
-      .insert({ device_id: deviceId, modes: ["normal"] })
-      .select("*")
-      .single();
-    session = inserted.data;
-  }
 
-  // An expired or completed question must not keep the worker's desk occupied.
-  const heldQuestionId = session?.current_question_id as string | null;
-  if (heldQuestionId) {
-    const { data: held, error } = await supabase
-      .from("questions")
-      .select("status,assigned_device_id")
-      .eq("id", heldQuestionId)
-      .maybeSingle();
-    if (!error && (!held || held.status !== "assigned" || held.assigned_device_id !== deviceId)) {
-      const cleared = await supabase
-        .from("worker_sessions")
-        .update({ current_question_id: null })
-        .eq("device_id", deviceId)
-        .eq("current_question_id", heldQuestionId)
-        .select("*")
-        .maybeSingle();
-      if (cleared.data) session = cleared.data;
-    }
-  }
-
-  const workerOnline = Boolean(session?.online);
-  const workerModes = ((session?.modes as string[] | undefined) ?? ["normal"]).filter(
-    (mode): mode is Mode =>
-      ["normal", "photo", "draw", "voice"].includes(mode),
-  );
-
-  if (options.claim !== false) {
-    await claimIfAvailable(
-      supabase,
-      deviceId,
-      workerOnline,
-      (session?.current_question_id as string | null) ?? null,
-    );
-  }
-
-  const [workerResult, questionsResult, notificationsResult, ledgerResult, blocksResult, mutesResult, projectsResult, onlineWorkersResult, queuedResult] =
+  const [questionsResult, notificationsResult, ledgerResult, blocksResult, mutesResult, projectsResult, queueResult] =
     await Promise.all([
-      supabase.from("worker_sessions").select("*").eq("device_id", deviceId).maybeSingle(),
-      supabase
-        .from("questions")
-        .select("*")
-        .eq("device_id", deviceId)
-        .order("created_at", { ascending: false })
-        .order("id", { ascending: false }).limit(61),
+      supabase.rpc("prompt_feed", { p_device: deviceId, p_cursor: null }),
       supabase
         .from("notifications")
         .select("*")
@@ -286,24 +255,14 @@ export async function buildAppState(
         .neq("status", "deleted")
         .order("updated_at", { ascending: false })
         .limit(50),
-      supabase
-        .from("worker_sessions")
-        .select("device_id,devices!inner(last_seen)")
-        .eq("online", true)
-        .gte("devices.last_seen", new Date(Date.now() - 75_000).toISOString()),
-      supabase
-        .from("questions")
-        .select("device_id,status")
-        .in("status", ["queued", "assigned"])
-        .gt("expires_at", new Date().toISOString()),
+      supabase.rpc("queue_summary"),
     ]);
 
   // Incomplete snapshots would make a successful write appear to have rolled back.
-  for (const result of [workerResult, questionsResult, notificationsResult, ledgerResult, blocksResult, mutesResult, projectsResult]) {
+  for (const result of [questionsResult, notificationsResult, ledgerResult, blocksResult, mutesResult, projectsResult, queueResult]) {
     if (result.error) throw result.error;
   }
   const device = { ...((deviceResult.data as DeviceRow | null) ?? deviceInput), account: deviceInput.account };
-  const currentSession = workerResult.data ?? session;
   const dbQuestions = (questionsResult.data ?? []).slice(0, 60) as DbQuestion[];
   const questionIds = dbQuestions.map((question) => question.id);
 
@@ -517,14 +476,9 @@ export async function buildAppState(
     ),
   );
 
-  const onlineWorkers = new Set(
-    ((onlineWorkersResult.data ?? []) as Array<{ device_id: string }>).map(
-      (row) => row.device_id,
-    ),
-  ).size;
-  const waiting = queuedResult.data ?? [];
-  const queuedRows = waiting.filter((row) => row.status === "queued");
-  const askers = new Set(waiting.map((row) => row.device_id)).size;
+  const { workers: onlineWorkers, askers, waiting } = queueResult.data as {
+    workers: number; askers: number; waiting: number;
+  };
 
   return {
     device,
@@ -534,7 +488,7 @@ export async function buildAppState(
       .update("presence:v1:" + deviceId).digest("base64url"),
     worker: {
       online: Boolean(currentSession?.online),
-      modes: workerModes,
+      modes: currentSession.modes,
       current_question: currentQuestion,
       context: workerContext,
     },
@@ -542,12 +496,12 @@ export async function buildAppState(
     moreQuestions: (questionsResult.data?.length ?? 0) > 60,
     room_id: questions[0]?.room_id ?? null,
     queue: {
-      waiting: queuedRows.length,
+      waiting,
       workers: onlineWorkers,
       est_seconds:
-        queuedRows.length === 0
+        waiting === 0
           ? 0
-          : Math.max(12, Math.ceil((queuedRows.length * 35) / Math.max(1, onlineWorkers))),
+          : Math.max(12, Math.ceil((waiting * 35) / Math.max(1, onlineWorkers))),
     },
     projects,
     notifications: ((notificationsResult.data ?? []) as NotificationRecord[]).map(formatNotification),

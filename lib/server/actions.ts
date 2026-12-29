@@ -9,7 +9,7 @@ import { clampText, isMode, randomCode } from "../utils";
 import { MediaError, uploadDataUrl } from "./media";
 import { flushCommissionMail } from "./mail";
 import { listMyAnswers, myAnswerConversation } from "./my-answers";
-import { olderQuestions } from "./state";
+import { olderQuestions, roomForQuestion, syncWorker } from "./state";
 
 export class ActionError extends Error {
   status: number;
@@ -52,6 +52,12 @@ function translateDbError(error: unknown): never {
   }
   if (message.includes("RESTRICTED")) {
     throw new ActionError("当前账号仅可接收文字问题", 403, "RESTRICTED");
+  }
+  if (message.includes("PROMPT_CHANGED")) {
+    throw new ActionError("接题状态刚刚发生了变化，已保留问题，请确认最新状态后再取消。", 409, "PROMPT_CHANGED");
+  }
+  if (message.includes("QUESTION_CANCELLED")) {
+    throw new ActionError("提问者已取消这道题。", 409, "QUESTION_CANCELLED");
   }
   if (message.includes("ALREADY_ANSWERED")) {
     throw new ActionError("这条问题已经有人回答了", 409, "ALREADY_ANSWERED");
@@ -199,7 +205,7 @@ async function handleAsk(
     question_id: string;
     room_id: string;
     new_credits: number;
-    expires_at: string;
+    expires_at: string | null;
   }>(supabase, "send_prompt", {
     p_device: device.id,
     p_room: newRoom ? null : roomId,
@@ -260,19 +266,34 @@ async function handleToggleWorker(
   payload: Record<string, unknown>,
 ) {
   const online = Boolean(payload.online);
-  const modes = device.adult && !device.restricted ? ["normal", "photo", "draw", "voice"] : ["normal"];
+
   if (!online) {
     const owner = await rpcOne<string | null>(supabase, "release_prompt", {
       p_device: device.id, p_question: null, p_leave: true,
     });
-    after(() => broadcastRefresh(owner ? [device.id, owner] : [device.id], true));
-  } else {
-    await supabase.from("worker_sessions").upsert({
-      device_id: device.id, online, modes, last_seen: new Date().toISOString(),
-    }).throwOnError();
-    after(() => broadcastRefresh([device.id], true));
+    after(() => broadcastRefresh(owner ? [device.id, owner] : [device.id], !!owner));
+    return { online };
   }
-  return { online, modes };
+  const session = await syncWorker(supabase, device.id, true);
+  return { online: session.online, modes: session.modes };
+}
+
+async function cancelQuestion(db: SupabaseClient, device: DeviceRow, payload: Record<string, unknown>) {
+  const id = assertString(payload.questionId, "问题", 48);
+  const expected = payload.status;
+  const assignedAt = payload.assignedAt;
+  if (!/^[0-9a-f-]{36}$/i.test(id) || (expected !== "assigned" && expected !== "queued") ||
+      (expected === "assigned" && (typeof assignedAt !== "string" || !Number.isFinite(Date.parse(assignedAt))))) {
+    throw new ActionError("取消信息无效，请刷新后重试。");
+  }
+  const result = await rpcOne<{ refund: number; worker?: string; already: boolean; cancelledAt: string }>(
+    db, "cancel_prompt", {
+      p_device: device.id, p_question: id, p_expected: expected,
+      p_assigned_at: expected === "assigned" ? assignedAt : null,
+    },
+  );
+  if (!result.already) after(() => broadcastRefresh(result.worker ? [device.id, result.worker] : [device.id]));
+  return { id, refund: result.refund, already: result.already, cancelledAt: result.cancelledAt };
 }
 
 async function handleAnswer(
@@ -328,7 +349,7 @@ async function handleAnswer(
       p_blur: blur,
       p_demo: false,
     });
-    after(() => broadcastRefresh([device.id, question.device_id], true));
+    after(() => broadcastRefresh([device.id, question.device_id]));
     return result;
   } catch (error) {
     if (chargedEffect) {
@@ -1268,6 +1289,12 @@ export async function handleAction(
     return myAnswerConversation(supabase, device, assertString(payload.answerId, "回答", 80));
   }
 
+  if (action === "answer_room") {
+    const records = await roomForQuestion(supabase, device, assertString(payload.questionId, "问题", 48));
+    if (!records) throw new ActionError("这段对话已不可用。", 404);
+    return records;
+  }
+  if (action === "cancel_question") return cancelQuestion(supabase, device, payload);
   if (action === "ask") return handleAsk(supabase, device, payload);
   if (action === "toggle_worker") return handleToggleWorker(supabase, device, payload);
   if (action === "answer") return handleAnswer(supabase, device, payload);

@@ -1,6 +1,6 @@
 import type { AppState, AnswerRecord, DeviceRow, ProjectDetail, ProjectMessage, ProjectSummary, ProjectThread, QuestionRecord } from "./types";
 import type { Mode } from "./config";
-import { queueSeconds } from "./queue.ts";
+import { isWaiting } from "./queue.ts";
 
 type Payload = Record<string, unknown>;
 
@@ -31,6 +31,8 @@ export function mutationKey(action: string, payload: Payload) {
       return "read";
     case "ask":
       return "room:" + (payload.roomId ?? payload.localId);
+    case "cancel_question":
+      return "cancel:" + payload.questionId;
     case "upgrade_model":
     case "set_model_color":
       return "title";
@@ -81,15 +83,27 @@ export function applyChange(state: AppState, change: Change, result?: Payload): 
         request_audio_url: (result?.audioUrl ?? p.audioDataUrl) as string | undefined,
         thinking_level: Number(p.level),
         status: "queued",
-        created_at: typeof result?.expiresAt === "string"
-          ? new Date(Date.parse(result.expiresAt) - queueSeconds(Number(p.level)) * 1000).toISOString() : at,
+        created_at: at,
         assigned_at: null,
         answered_at: null,
         deadline: null,
-        expires_at: String(result?.expiresAt ?? new Date(Date.parse(at) + queueSeconds(Number(p.level)) * 1000).toISOString()),
+        expires_at: null,
         reward: cost,
       };
       return { ...base, room_id: question.room_id, questions: [question, ...state.questions] };
+    }
+    case "cancel_question": {
+      const target = base.questions.find(q => q.id === p.questionId);
+      if (!target || !isWaiting(target)) return base;
+      const refund = Number(result?.refund ?? 0);
+      return {
+        ...base,
+        device: { ...base.device, credits: base.device.credits + (result?.already ? 0 : refund) },
+        questions: base.questions.map(q => q.id !== target.id ? q : {
+          ...q, status: "cancelled", deadline: null, expires_at: null, assigned_device_id: null,
+          cancelled_at: result ? String(result.cancelledAt ?? at) : null, cancel_refund: refund,
+        }),
+      };
     }
     case "rate":
     case "super":

@@ -10,6 +10,7 @@ import { ChatView } from "./ChatView";
 import { useActions } from "./useActions";
 import { useLiveCounts } from "./useLiveCounts";
 import { useQuestionClock } from "./useQuestionClock";
+import { isWaiting, keepArchive } from "@/lib/queue";
 import { useChatSession } from "./useChatSession";
 import { useChatArchive } from "./useChatArchive";
 import { AccountDialog, type AccountMode } from "./AccountDialog";
@@ -127,7 +128,7 @@ export function AppShell() {
       setAccountDialog(null);
     }
     stateRef.current = next;
-    setSnapshot(next);
+    setSnapshot(previous => keepArchive(previous, next));
     setFatal(null);
 
     const currentJob = next.worker.current_question;
@@ -186,24 +187,29 @@ export function AppShell() {
       else if (!stateRef.current?.worker.online) setRealtimeConnected(false);
     };
     const firstLoad = window.setTimeout(visibilityChanged, 0);
+    const restored = (event: PageTransitionEvent) => { if (event.persisted) visibilityChanged(); };
     document.addEventListener("visibilitychange", visibilityChanged);
+    window.addEventListener("online", visibilityChanged);
+    window.addEventListener("pageshow", restored);
     return () => {
       window.clearTimeout(firstLoad);
       document.removeEventListener("visibilitychange", visibilityChanged);
+      window.removeEventListener("online", visibilityChanged);
+      window.removeEventListener("pageshow", restored);
     };
   }, [refresh]);
 
   const { state: optimistic, act, pending } = useActions({ snapshot, setSnapshot, notify, refresh, revisionRef, writesRef });
-  const local = useQuestionClock(optimistic, refresh);
+  const local = optimistic;
+  useQuestionClock(local, refresh);
   const listening = pageVisible || !!local?.worker.online;
   const online = useLiveCounts(snapshot, local, listening);
-  const { state, older } = useChatArchive(local && online ? { ...local, online } : local, act);
+  const state = local && online ? { ...local, online } : local;
+  const { older, locate } = useChatArchive(state, act, setSnapshot);
   const deviceId = state?.device.id;
   const workerOnline = Boolean(state?.worker.online);
   const workerAvailable = workerOnline && !state?.worker.current_question;
-  const waitingForAnswer = Boolean(state?.questions.some(
-    (question) => question.status === "queued" || question.status === "assigned",
-  ));
+  const waitingForAnswer = Boolean(state?.questions.some(isWaiting));
 
   useEffect(() => {
     if (!workerOnline) {
@@ -381,6 +387,19 @@ export function AppShell() {
     go("ask");
   }, [go, select]);
 
+  const openAnswer = async (questionId: string, notificationId: string) => {
+    const identity = state?.device.id;
+    try {
+      const roomId = await locate(questionId);
+      if (!roomId || stateRef.current?.device.id !== identity) return;
+      openChat(roomId, questionId);
+      const entry = state?.notifications.find(item => item.id === notificationId);
+      if (entry && !entry.read_at) await act("notif_read", { id: notificationId });
+    } catch {
+      // Opening a missing or deleted answer must not mark it read.
+    }
+  };
+
   useEffect(() => {
     const desktop = window.matchMedia("(min-width: 900px)");
     const closeDrawer = () => setDrawerOpen(false);
@@ -499,7 +518,7 @@ export function AppShell() {
   };
   const sidebar = (
     <Navigation state={state} roomId={chatSession.roomId} role={role} view={view} go={go}
-      older={older} onAccount={() => openAccount("register")}
+      older={older} onAccount={() => openAccount("register")} onAnswer={openAnswer}
       openChat={openChat} openProjects={openProjects} mobile={drawerOpen}
       close={() => drawerOpen ? setDrawerOpen(false) : setSidebarCollapsed(true)} />
   );
@@ -611,6 +630,7 @@ export function AppShell() {
             {view === "ranking" && <RankingView state={state} act={act} />}
             {view === "notifications" && (
               <NotificationsView initialId={notificationTarget} state={state} act={act} notify={notify}
+                onAnswer={openAnswer}
                 onFollowUp={(target) => {
                   go("history");
                   setFollowUpTarget(target);

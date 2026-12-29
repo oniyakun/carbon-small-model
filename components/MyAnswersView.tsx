@@ -102,7 +102,8 @@ function Conversation({ selected, deviceId, onBack, act }: {
                   {answer.audio_url && <div className="chat-audio-card">
                     <audio controls src={answer.audio_url} preload="metadata" aria-label="语音回答" />
                   </div>}
-                </div> : <p className="sec-muted-note">{turn.status === "expired" ? "问题已超时" : "等待回答"}</p>}
+                </div> : <p className="sec-muted-note">{turn.status === "cancelled" ? "提问者已取消" :
+                  turn.status === "expired" ? "问题已结束" : "等待回答"}</p>}
               </article>
             );
           })}

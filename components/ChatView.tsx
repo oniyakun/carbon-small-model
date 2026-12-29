@@ -32,7 +32,7 @@ import { SPRING, pageTransition } from "@/lib/motion";
 import { ThinkingControl } from "./ThinkingControl";
 import { AttachmentPreview, MediaButtons, PreferencePicker } from "./MessageTools";
 import { mediaMode, promptCaption, promptLabel } from "@/lib/messages";
-import { questionCutoff } from "@/lib/queue";
+import { isWaiting } from "@/lib/queue";
 import {
   MODES,
   PROMPTS,
@@ -87,12 +87,10 @@ const QUEUE_THOUGHTS = [
 
 function WaitState({
   question,
-  hasWorkers,
-  onGoWorker,
+  onCancel,
 }: {
   question: QuestionRecord;
-  hasWorkers: boolean;
-  onGoWorker: () => void;
+  onCancel: () => void;
 }) {
   const assigned = question.status === "assigned";
   const reduce = useReducedMotion();
@@ -108,25 +106,21 @@ function WaitState({
     return () => window.clearInterval(timer);
   }, [assigned, reduce]);
 
-  const [time, setTime] = useState(Date.now);
-  useEffect(() => {
-    const timer = window.setInterval(() => { if (!document.hidden) setTime(Date.now()); }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const seconds = Math.max(0, Math.ceil((questionCutoff(question) - time) / 1000));
   const message = assigned ? "正在认真回答" : QUEUE_THOUGHTS[index];
   return (
     <div className="chat-wait-card">
       <span className="sr-only" role="status">
-        {assigned ? "已有碳基小模型接题，正在回答" : "排队中，等待碳基小模型接题"}
+        {assigned ? "已有碳基小模型接题，正在回答" : "等待碳基小模型接题，关闭页面也能继续等待"}
       </span>
       <span className="thought-line" aria-hidden>
         <i className="thought-dot" />
         <motion.span key={message} initial={reduce ? false : { y: 3, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }} className="thought-label">{message}…</motion.span>
       </span>
-      <span className="queue-note">{assigned ? "已接题" : "排队中"} · 剩余 {seconds} 秒</span>
-      {!assigned && !hasWorkers && <button onClick={onGoWorker}>换我答题</button>}
+      <button type="button" className="cancel-question" onClick={onCancel}
+        title={assigned ? "已经有人接题，取消不退算力" : `取消后自动退回 ${question.reward} 算力`}>
+        取消回答
+      </button>
     </div>
   );
 }
@@ -442,6 +436,7 @@ export function ChatView({
   const [shareTarget, setShareTarget] = useState<Target | null>(null);
   const [projectTarget, setProjectTarget] = useState<Target | null>(null);
   const [revealOpen, setRevealOpen] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState<QuestionRecord | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -456,7 +451,6 @@ export function ChatView({
   const [settledAnswerIds] = useState(() =>
     new Set(visibleQuestions.filter((q) => q.answer).map((q) => q.id)));
   const modeConfig = MODES[mode];
-  const hasWorkers = state.online.workers > Number(state.worker.online);
   const hasTurns = visibleQuestions.length > 0;
 
   useLayoutEffect(() => {
@@ -508,6 +502,20 @@ export function ChatView({
     const context = visibleQuestions.filter((q) => q.answer).slice(-3).map((q) => q.id);
     void session.send(act, context);
     textareaRef.current?.focus({ preventScroll: true });
+  }
+
+  async function cancel(question: QuestionRecord) {
+    if (!isWaiting(question) || pending.some(c => c.action === "cancel_question" && c.payload.questionId === question.id)) return;
+    setCancelTarget(null);
+    try {
+      const receipt = await act("cancel_question", {
+        questionId: question.id, status: question.status, assignedAt: question.assigned_at,
+      }) as { refund: number; already: boolean };
+      notify(receipt.already ? "这道题已取消" : receipt.refund > 0
+        ? `已取消，已退回 ${receipt.refund} 算力` : "已取消回答");
+    } catch {
+      // useActions restores the pending state and reloads any just-arrived answer.
+    }
   }
 
   const handleRate = useCallback((answer: AnswerRecord, value: "up" | "down" | "none") => {
@@ -570,14 +578,20 @@ export function ChatView({
                   onShare={handleShare}
                   onCopy={handleCopy}
                 />
-                {question.id.startsWith("sending:") ? (
+                {pending.some(c => c.action === "cancel_question" && c.payload.questionId === question.id) ? (
+                  <span className="sending-line" role="status">正在取消…</span>
+                ) : question.id.startsWith("sending:") ? (
                   <span className="sending-line" role="status">正在发送…</span>
-                ) : !question.answer && question.status !== "expired" && (
+                ) : isWaiting(question) && (
                   <RiseIn distance={10}>
-                    <WaitState question={question} hasWorkers={hasWorkers} onGoWorker={onGoWorker} />
+                    <WaitState question={question} onCancel={() => {
+                      if (question.status === "assigned") setCancelTarget(question);
+                      else void cancel(question);
+                    }} />
                   </RiseIn>
                 )}
-                {question.status === "expired" && question.id === visibleQuestions.at(-1)?.id && (
+                {(question.status === "expired" || (question.status === "cancelled" && question.cancelled_at)) &&
+                  question.id === visibleQuestions.at(-1)?.id && (
                   <div className="chat-retry-row">
                     <button className="ghost-btn small" disabled={sending} onClick={() => {
                       const file = question.request_image_url || question.request_audio_url ? {
@@ -697,6 +711,13 @@ export function ChatView({
         </div>
       </Modal>
 
+      <Modal open={!!cancelTarget} title="要取消回答吗？" onClose={() => setCancelTarget(null)}>
+        <p>已经有碳基小模型在回答了。现在取消会结束对方的作答，本次提问的 {cancelTarget?.reward} 算力不退回。</p>
+        <div className="modal-actions">
+          <button type="button" className="ghost-btn" onClick={() => setCancelTarget(null)}>继续等待</button>
+          <button type="button" className="pill-btn danger" onClick={() => cancelTarget && void cancel(cancelTarget)}>确认取消</button>
+        </div>
+      </Modal>
       <Modal open={revealOpen} title="可用算力不足" onClose={() => setRevealOpen(false)}>
         <p>当前还剩 {state.device.credits} 算力。回答别人的问题，就能赚到算力。</p>
         <div className="modal-actions">

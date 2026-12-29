@@ -61,12 +61,6 @@ try {
   });
   await resumed;
   console.log("PASS: simulated background pause and foreground refresh");
-  await worker.page.getByRole("button", { name: "我来答" }).click();
-  const shift = worker.page.waitForResponse((response) =>
-    response.url().endsWith("/api/action") && response.request().postDataJSON().action === "toggle_worker");
-  await worker.page.getByRole("button", { name: "开始上班！" }).click();
-  await worker.page.getByRole("button", { name: "下班休息" }).waitFor();
-  assert.equal((await shift).status(), 200);
   const marker = `端到端验证 ${Date.now()}`;
   await asker.page.getByRole("textbox", { name: "输入问题" }).fill(marker);
   const submitted = asker.page.waitForResponse((response) =>
@@ -75,6 +69,14 @@ try {
   const result = await (await submitted).json();
   assert.ok(result.ok, result.error);
   const question = result.data;
+  await asker.page.getByRole("button", { name: "取消回答" }).waitFor();
+  await asker.page.close();
+  await worker.page.getByRole("button", { name: "我来答" }).click();
+  const shift = worker.page.waitForResponse((response) =>
+    response.url().endsWith("/api/action") && response.request().postDataJSON().action === "toggle_worker");
+  await worker.page.getByRole("button", { name: "开始上班！" }).click();
+  await worker.page.getByRole("button", { name: "下班休息" }).waitFor();
+  assert.equal((await shift).status(), 200);
   await worker.page.locator(".task-window").waitFor({ timeout: 45000 });
   assert.equal(await worker.page.locator(".task-window blockquote").innerText(), marker);
   console.log("PASS: worker received task window");
@@ -95,8 +97,15 @@ try {
   const submittedReply = await reply;
   assert.equal(submittedReply.request().postDataJSON().payload.questionId, question.questionId);
   assert.equal(submittedReply.status(), 200);
-  await asker.page.getByText(answer, { exact: false }).first().waitFor({ timeout: 25000 });
-  console.log("PASS: asker received the answer without manual refresh");
+  asker.page = await asker.context.newPage();
+  await asker.page.goto(baseURL, { waitUntil: "domcontentloaded" });
+  await asker.page.locator(".sidebar-room").filter({ hasText: marker }).getByRole("img", { name: "有新回复" }).waitFor({ timeout: 25000 });
+  await asker.page.locator(".notice-button").click();
+  await asker.page.getByRole("button", { name: "查看回答", exact: true }).first().click();
+  await asker.page.locator(".answer-text").filter({ hasText: answer }).waitFor({ timeout: 25000 });
+  assert.equal(await asker.page.locator(".user-bubble").innerText(), marker);
+  await asker.page.locator(".sidebar-room .room-unread-dot").waitFor({ state: "detached" });
+  console.log("PASS: offline question claimed at shift start and opened through its durable notification");
   await worker.page.getByRole("button", { name: "我的回答" }).click();
   await worker.page.locator(".my-answer-entry").filter({ hasText: marker }).click();
   await worker.page.locator(".my-conversation .answer-text").filter({ hasText: answer }).waitFor();

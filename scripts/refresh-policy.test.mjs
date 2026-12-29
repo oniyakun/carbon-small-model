@@ -5,7 +5,10 @@ import { refreshInterval } from "../lib/refresh-policy.ts";
 const idle = { visible: true, loaded: true, waiting: false, workerOnline: false, connected: true };
 
 test("connected idle pages do not poll", () => assert.equal(refreshInterval(idle), 0));
-test("waiting conversations use fallback polling", () => assert.equal(refreshInterval({ ...idle, waiting: true }), 8000));
+test("persistent waiting uses broadcasts and only falls back when disconnected", () => {
+  assert.equal(refreshInterval({ ...idle, waiting: true }), 0);
+  assert.equal(refreshInterval({ ...idle, waiting: true, connected: false }), 30000);
+});
 test("online workers use a slower fallback", () => assert.equal(refreshInterval({ ...idle, workerOnline: true }), 30000));
 test("disconnected pages retry", () => assert.equal(refreshInterval({ ...idle, connected: false }), 60000));
 test("initial failures retry", () => assert.equal(refreshInterval({ ...idle, loaded: false }), 15000));

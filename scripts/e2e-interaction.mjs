@@ -427,20 +427,88 @@ async function freeMessages() {
   const waiting=await next("ask");
   assert.equal(waiting.payload.mode,"normal");
   assert.equal(waiting.payload.preference,"voice");
-  const expires_at=new Date(Date.now()+2100).toISOString();
   const q={...question,id:"queued",room_id:"waiting",answer:null,text:waiting.payload.text,
-    status:"queued",reply_preference:"voice",created_at:new Date().toISOString(),expires_at};
+    status:"queued",reply_preference:"voice",created_at:"2025-01-01T12:00:00Z",expires_at:null};
   state.questions.unshift(q);
-  waiting.succeed({roomId:q.room_id,questionId:q.id,expiresAt:expires_at});
-  await expect(page.locator(".queue-note")).toBeVisible();
-  await page.route("**/api/state",route=>route.abort());
-  await expect(page.locator(".chat-expired")).toBeVisible({timeout:5000});
+  state.device.credits=119;
+  waiting.succeed({roomId:q.room_id,questionId:q.id,expiresAt:null});
+  await expect(button("取消回答")).toBeVisible();
+  await expect(page.getByText("排队中",{exact:false})).toHaveCount(0);
+  await expect(page.locator(".chat-wait-card")).not.toContainText("剩余");
+  await button("取消回答").click();
+  const cancel=await next("cancel_question");
+  assert.equal(cancel.payload.status,"queued");
+  await expect(button("取消回答")).toHaveCount(0);
+  cancel.fail();
+  await expect(button("取消回答")).toBeVisible();
+  await button("取消回答").click();
+  const again=await next("cancel_question");
+  Object.assign(q,{status:"cancelled",cancelled_at:timestamp,cancel_refund:1});
+  state.device.credits=120;
+  again.succeed({refund:1,cancelledAt:timestamp});
+  await expect(page.locator(".chat-expired")).toContainText("已退回 1 算力");
+  await expect(page.locator(".credit-pill")).toContainText("120");
   await expect(page.locator(".chat-wait-card")).toHaveCount(0);
-  await expect(button("重新编辑")).toBeVisible();
   await button("重新编辑").click();
   await expect(field).toHaveValue(waiting.payload.text);
   await expect(page.locator(".preference-trigger")).toContainText("想要语音");
-  console.log("PASS 6 composer widths, compressed image-only ask, preference independence and offline queue expiry");
+  console.log("PASS 6 composer widths, compressed ask, unlimited wait, cancellation rollback and refund");
+}
+
+async function cancelAssignedAndReadReply() {
+  const {page,button,next,state} = await setup();
+  const old = { ...question, status: "assigned", answer: null, assigned_at: timestamp,
+    deadline: new Date(Date.now()+90000).toISOString() };
+  state.questions=[old];
+  await page.reload();
+  await page.locator(".sidebar-room").click();
+  await button("取消回答").click();
+  await expect(page.getByRole("dialog",{name:"要取消回答吗？"})).toContainText("算力不退回");
+  await button("继续等待").click();
+  await expect(page.locator(".chat-wait-card")).toBeVisible();
+  await button("取消回答").click();
+  await button("确认取消").click();
+  const cancelled=await next("cancel_question");
+  assert.equal(cancelled.payload.status,"assigned");
+  assert.equal(cancelled.payload.assignedAt,timestamp);
+  Object.assign(old,{status:"cancelled",cancelled_at:timestamp,cancel_refund:0});
+  cancelled.succeed({refund:0,cancelledAt:timestamp});
+  await expect(page.locator(".chat-expired")).toContainText("不退算力");
+  await expect(page.locator(".credit-pill")).toContainText("120");
+
+  // A notification may point to an answer outside the initial page of the feed.
+  state.notifications=[{ id:"answer-notice",kind:"answer",title:"你的问题有回答了",body:"打开看看",read_at:null,
+    data:{questionId:"earlier"},created_at:timestamp }];
+  await page.reload();
+  await page.locator(".notice-button").click();
+  await button("查看回答").click();
+  const room=await next("answer_room");
+  assert.equal(room.payload.questionId,"earlier");
+  room.succeed({questions:sampleHistory(),more:false});
+  const read=await next("notif_read");
+  assert.equal(read.payload.id,"answer-notice");
+  await expect(page.locator(".chat-turn-group").filter({hasText:"休息的时候"})).toContainText("收到你的问题啦");
+  state.notifications[0].read_at=timestamp;
+  read.succeed();
+  const latest={...question,id:"recent",room_id:"new-room",text:"很久以前的问题有了新的回答，标题很长也不能挤压旁边的小圆点",
+    created_at:"2025-01-01T00:00:00Z",answered_at:new Date(Date.now()+5000).toISOString()};
+  state.questions.unshift(latest);
+  state.notifications.unshift({id:"latest",kind:"answer",title:"新回答",body:"打开看看",read_at:null,
+    data:{questionId:latest.id,roomId:latest.room_id},created_at:timestamp});
+  await page.reload();
+  const newest=page.locator(".sidebar-room").first();
+  const dot=newest.getByRole("img",{name:"有新回复"});
+  await expect(dot).toBeVisible();
+  await expect(dot).toHaveCSS("background-color","rgb(255, 150, 62)");
+  await expect(newest).not.toContainText("新回复");
+  await newest.click();
+  const seen=await next("notif_read");
+  assert.equal(seen.payload.id,"latest");
+  state.notifications[0].read_at=timestamp;
+  seen.succeed();
+  await expect(dot).toHaveCount(0);
+  await expect(page.locator(".user-bubble")).toContainText("很久以前的问题");
+  console.log("PASS assigned non-refundable confirmation, notification jump to an older offline response");
 }
 
 async function workerMedia() {
@@ -536,7 +604,7 @@ async function backgroundAlerts() {
 }
 
 try {
-  const checks = await Promise.allSettled([chat(), desk(), worker(), projects(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts()]);
+  const checks = await Promise.allSettled([chat(), desk(), worker(), projects(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts(), cancelAssignedAndReadReply()]);
   for (const check of checks) if (check.status === "rejected") errors.push(check.reason);
   if (errors.length) throw new AggregateError(errors, "Interaction checks failed");
 } finally {

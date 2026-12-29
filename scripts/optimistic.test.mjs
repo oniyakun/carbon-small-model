@@ -76,7 +76,7 @@ test("preference never determines the attachment, queue deadline or price", () =
   const preview = applyChange(original, request);
   assert.equal(preview.questions[0].reply_preference, "voice");
   assert.equal(preview.questions[0].request_image_url, request.payload.imageDataUrl);
-  assert.equal(Date.parse(preview.questions[0].expires_at) - Date.parse(at), 30000);
+  assert.equal(preview.questions[0].expires_at, null);
   const saved = applyChange(original, request, { imageUrl: "uploaded" });
   assert.equal(saved.questions[0].request_image_url, "uploaded");
   assert.equal(saved.device.credits, original.device.credits - 2);
@@ -106,4 +106,19 @@ test("project messages, replies and thread creation preserve the original detail
   assert.equal(sent.messages[0].status, "pending");
   assert.equal(detail.messages.length, 0);
   assert.equal(detail.threads.length, 0);
+});
+
+test("cancel hides waiting promptly but only a confirmed refund changes credits, at most once", () => {
+  const ask = applyChange(original, change("ask",{mode:"photo",text:"test",level:1},2),{questionId:"prompt"});
+  const cancellation = change("cancel_question",{questionId:"prompt",status:"queued"});
+  const optimistic = applyChange(ask,cancellation);
+  assert.equal(optimistic.questions[0].status,"cancelled");
+  assert.equal(optimistic.device.credits,148);
+  assert.equal(ask.questions[0].status,"queued");
+  const paid = applyChange(ask,cancellation,{refund:2,cancelledAt:at});
+  assert.equal(paid.device.credits,150);
+  assert.equal(paid.questions[0].cancel_refund,2);
+  assert.equal(applyChange(paid,cancellation,{refund:2}).device.credits,150);
+  assert.equal(applyChange(ask,cancellation,{refund:2,already:true}).device.credits,148);
+  assert.equal(applyChange(ask,cancellation,{refund:0}).device.credits,148);
 });

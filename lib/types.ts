@@ -65,12 +65,14 @@ export interface QuestionRecord extends PromptContent {
   text: string;
   mode: Mode;
   thinking_level: number;
-  status: "queued" | "assigned" | "answered" | "expired";
+  status: "queued" | "assigned" | "answered" | "expired" | "cancelled";
   created_at: string;
   assigned_at: string | null;
   answered_at: string | null;
   deadline: string | null;
-  expires_at: string;
+  expires_at: string | null;
+  cancelled_at?: string | null;
+  cancel_refund?: number;
   reward: number;
   answer?: AnswerRecord | null;
   assigned_device_id?: string | null;
@@ -181,6 +183,7 @@ export interface AppState {
   };
   questions: QuestionRecord[];
   moreQuestions?: boolean;
+  archive?: { cursor?: string; more: boolean };
   room_id: string | null;
   queue: {
     waiting: number;

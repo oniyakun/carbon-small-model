@@ -1,27 +1,42 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { expirePending, questionCutoff, queueSeconds } from "../lib/queue.ts";
+import { appendHistory, assignmentDeadline, isWaiting, keepArchive } from "../lib/queue.ts";
 import { mediaMode, preferenceText, promptCaption, promptLabel } from "../lib/messages.ts";
 
-const start = Date.parse("2026-12-29T10:00:00Z");
-const at = seconds => new Date(start + seconds * 1000).toISOString();
-const queued = { status: "queued", thinking_level: 3, created_at: at(0), expires_at: at(1800) };
-for (const [i, seconds] of [30,45,60,75,90].entries()) {
-  test("queue level " + (i + 1) + " expires after " + seconds + " seconds even on legacy rows", () => {
-    const q = { ...queued, thinking_level: i + 1 };
-    assert.equal(queueSeconds(i + 1), seconds);
-    assert.equal(questionCutoff(q), Date.parse(at(seconds)));
-    const states = [q, { ...q, status: "answered" }];
-    assert.equal(expirePending(states, Date.parse(at(seconds)) - 1), states);
-    assert.deepEqual(expirePending(states, Date.parse(at(seconds))).map(q => q.status), ["expired", "answered"]);
-    assert.equal(q.status, "queued");
+const queued = { id: "old", status: "queued", created_at: "2025-01-01T00:00:00Z",
+  expires_at: "2025-01-01T00:00:30Z", deadline: null };
+
+for (const level of [1,2,3,4,5]) {
+  test("level " + level + " never ends an unclaimed question, including legacy data", () => {
+    const q = { ...queued, thinking_level: level };
+    assert.equal(assignmentDeadline(q), Infinity);
+    assert(isWaiting(q));
+    assert.equal(assignmentDeadline({ ...q, expires_at: null }), Infinity);
   });
 }
-test("a last-second claim gets a full answer window even after queue expiry", () => {
-  const q = { ...queued, status: "assigned", expires_at: at(60), deadline: at(119) };
-  assert.equal(expirePending([q], Date.parse(at(118)))[0].status, "assigned");
-  assert.equal(expirePending([q], Date.parse(at(119)))[0].status, "expired");
-  assert.equal(questionCutoff({ ...queued, expires_at: at(12) }), Date.parse(at(12)));
+
+test("only an assignment has an alarm and the server decides when it ends", () => {
+  const q = { ...queued, status: "assigned", deadline: "2025-01-01T01:00:30Z" };
+  assert.equal(assignmentDeadline(q), Date.parse(q.deadline));
+  assert(isWaiting(q));
+  assert(!isWaiting({ ...q, answer: { id: "a" } }));
+  for (const status of ["cancelled","expired","answered"]) {
+    assert.equal(assignmentDeadline({ ...q, status }), Infinity);
+    assert(!isWaiting({ ...q, status }));
+  }
+});
+
+test("a reply to an archived prompt replaces the old row and cannot cross an identity boundary", () => {
+  const state = { device: { id: "owner" }, questions: [{ id: "last" }], moreQuestions: true };
+  const archive = appendHistory(state, [queued, {id:"older"}], false);
+  const next = { ...state, questions: [{ ...queued, status:"answered", answer: {text:"back"} }] };
+  const merged = keepArchive(archive,next);
+  assert.equal(merged.questions.length,3);
+  assert.equal(merged.questions[0].answer.text,"back");
+  assert.equal(merged.questions.filter(q=>q.id==="old").length,1);
+  assert.equal(keepArchive(archive,{...next,device:{id:"different"}}).questions.length,1);
+  assert.equal(keepArchive(archive,{...next,device:{id:"owner",restricted:true}}).questions.length,1);
+  assert.equal(keepArchive(archive,{...next,moreQuestions:false}).questions.length,1);
 });
 test("the attachment and preference can differ or be omitted", () => {
   const voice = { audioDataUrl: "voice" };

@@ -49,7 +49,7 @@ function mediaUrl(value: string | null) {
   } catch { /* Show a placeholder if the attachment URL is malformed. */ }
 }
 
-const statuses = { queued: "排队中", assigned: "回答中", expired: "已超时", cancelled: "已取消", pending: "等待回复", answered: "已回答" };
+const statuses = { queued: "待接题", assigned: "回答中", expired: "已超时", cancelled: "已取消", pending: "等待回复", answered: "已回答" };
 
 function Media({ image, voice }: { image?: string | null; voice?: string | null }) {
   const [show, setShow] = useState(false);
