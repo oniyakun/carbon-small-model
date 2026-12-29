@@ -150,7 +150,7 @@ async function handleAsk(
     p_demo: false,
   });
 
-  await broadcastRefresh();
+  await broadcastRefresh([device.id], true);
   return {
     questionId: created.question_id,
     roomId: created.room_id,
@@ -204,7 +204,7 @@ async function handleToggleWorker(
     current_question_id: null,
     last_seen: new Date().toISOString(),
   });
-  await broadcastRefresh();
+  await broadcastRefresh([device.id], true);
   return { online, modes };
 }
 
@@ -257,7 +257,9 @@ async function handleAnswer(
       p_blur: blur,
       p_demo: false,
     });
-    await broadcastRefresh();
+    const { data: question } = await supabase.from("questions")
+      .select("device_id").eq("id", questionId).maybeSingle();
+    await broadcastRefresh([device.id, ...(question ? [question.device_id as string] : [])], true);
     return result;
   } catch (error) {
     if (chargedEffect) {
@@ -294,8 +296,18 @@ async function handleSkipJob(
     .from("worker_sessions")
     .update({ current_question_id: null, last_seen: new Date().toISOString() })
     .eq("device_id", device.id);
-  await broadcastRefresh();
+  await broadcastRefresh([device.id], true);
   return { skipped: true };
+}
+
+async function broadcastAnswerChange(supabase: SupabaseClient, answerId: string, actorId: string) {
+  const { data: answer } = await supabase.from("answers")
+    .select("question_id,worker_device_id").eq("id", answerId).maybeSingle();
+  const { data: question } = answer
+    ? await supabase.from("questions").select("device_id").eq("id", answer.question_id).maybeSingle()
+    : { data: null };
+  await broadcastRefresh([actorId, ...[answer?.worker_device_id, question?.device_id]
+    .filter((id): id is string => typeof id === "string")]);
 }
 
 async function handleRate(
@@ -314,7 +326,7 @@ async function handleRate(
     p_answer: answerId,
     p_value: value,
   });
-  await broadcastRefresh();
+  await broadcastAnswerChange(supabase, answerId, device.id);
   return result;
 }
 
@@ -328,7 +340,7 @@ async function handleSuper(
     p_device: device.id,
     p_answer: answerId,
   });
-  await broadcastRefresh();
+  await broadcastAnswerChange(supabase, answerId, device.id);
   return result;
 }
 
@@ -376,7 +388,7 @@ async function handleReportAnswer(
     body: `原因：${reason}`,
     data: { reportId: report.id, answerId },
   });
-  await broadcastRefresh();
+  await broadcastRefresh([device.id, answer.worker_device_id as string]);
   return { reportId: report.id, blocked: block };
 }
 
@@ -423,7 +435,7 @@ async function handleReportQuestion(
     body: `原因：${reason}`,
     data: { reportId: report.id, questionId },
   });
-  await broadcastRefresh();
+  await broadcastRefresh([device.id, question.device_id as string]);
   return { reportId: report.id };
 }
 
@@ -451,7 +463,7 @@ async function handleCreateProject(
     p_answer: answerId,
     p_title: typeof payload.title === "string" ? payload.title.slice(0, 30) : null,
   });
-  await broadcastRefresh();
+  await broadcastRefresh([device.id, answer.worker_device_id as string]);
   return result;
 }
 
@@ -599,7 +611,7 @@ async function handleProjectSend(
     body: text.slice(0, 80),
     data: { projectId, messageId: message.id },
   });
-  await broadcastRefresh();
+  await broadcastRefresh([device.id, project.worker_device_id]);
   return message;
 }
 
@@ -631,7 +643,12 @@ async function handleProjectAnswer(
         : null,
     },
   );
-  await broadcastRefresh();
+  const { data: message } = await supabase.from("project_messages")
+    .select("project_id").eq("id", messageId).maybeSingle();
+  const { data: project } = message
+    ? await supabase.from("projects").select("owner_device_id").eq("id", message.project_id).maybeSingle()
+    : { data: null };
+  await broadcastRefresh([device.id, ...(project ? [project.owner_device_id as string] : [])]);
   return result;
 }
 
@@ -736,7 +753,7 @@ async function handleProjectAction(
       .select("*")
       .single();
     if (error || !thread) throw error ?? new ActionError("创建失败");
-    await broadcastRefresh();
+    await broadcastRefresh([device.id, project.owner_device_id, project.worker_device_id]);
     return thread;
   } else if (action === "project_report") {
     const messageId =
@@ -761,12 +778,12 @@ async function handleProjectAction(
         .update({ status: "blocked" })
         .eq("id", projectId);
     }
-    await broadcastRefresh();
+    await broadcastRefresh([device.id, project.owner_device_id, project.worker_device_id]);
     return { reportId: report.id };
   } else {
     throw new ActionError("未知的项目操作", 400);
   }
-  await broadcastRefresh();
+  await broadcastRefresh([device.id, project.owner_device_id, project.worker_device_id]);
   return { ok: true };
 }
 
@@ -789,12 +806,12 @@ async function handleSettings(
       });
     }
     await supabase.from("devices").update({ display_name: name }).eq("id", device.id);
-    await broadcastRefresh();
+    await broadcastRefresh([device.id]);
     return { name };
   }
   if (action === "set_adult") {
     await supabase.from("devices").update({ adult: true }).eq("id", device.id);
-    await broadcastRefresh();
+    await broadcastRefresh([device.id]);
     return { adult: true };
   }
   if (action === "set_accept_dm") {
@@ -802,7 +819,7 @@ async function handleSettings(
       .from("devices")
       .update({ accept_dm: Boolean(payload.value) })
       .eq("id", device.id);
-    await broadcastRefresh();
+    await broadcastRefresh([device.id]);
     return { value: Boolean(payload.value) };
   }
   if (action === "set_link_global") {
@@ -810,7 +827,7 @@ async function handleSettings(
       .from("devices")
       .update({ link_global: Boolean(payload.value) })
       .eq("id", device.id);
-    await broadcastRefresh();
+    await broadcastRefresh([device.id]);
     return { value: Boolean(payload.value) };
   }
   if (action === "upgrade_model") {
@@ -828,13 +845,13 @@ async function handleSettings(
       .from("devices")
       .update({ model_level: next.level, model_color: next.level })
       .eq("id", device.id);
-    await broadcastRefresh();
+    await broadcastRefresh([device.id]);
     return { level: next.level };
   }
   if (action === "set_model_color") {
     const color = Math.max(0, Math.min(device.model_level, Number(payload.color) || 0));
     await supabase.from("devices").update({ model_color: color }).eq("id", device.id);
-    await broadcastRefresh();
+    await broadcastRefresh([device.id]);
     return { color };
   }
   if (action === "boost") {
@@ -856,7 +873,7 @@ async function handleSettings(
           : 30,
       })
       .eq("id", device.id);
-    await broadcastRefresh();
+    await broadcastRefresh([device.id]);
     return { limit: sameDay ? device.daily_multimodal_limit + 10 : 30 };
   }
   if (action === "generate_login_code") {
@@ -886,13 +903,13 @@ async function handleSettings(
       .maybeSingle();
     if (!target) throw new ActionError("转移码不存在或已失效", 404);
     await setSessionCookie(target as { id: string; auth_token: string });
-    await broadcastRefresh();
+    await broadcastRefresh([device.id]);
     return { deviceId: target.id };
   }
   if (action === "logout_code") {
     await clearSessionCookie();
     const fresh = await getOrCreateDevice();
-    await broadcastRefresh();
+    await broadcastRefresh([device.id]);
     return { deviceId: fresh.id };
   }
   if (action === "add_mute") {
@@ -907,7 +924,7 @@ async function handleSettings(
       .from("mute_words")
       .upsert({ device_id: device.id, word }, { onConflict: "device_id,word" });
     if (error) translateDbError(error);
-    await broadcastRefresh();
+    await broadcastRefresh([device.id]);
     return { word };
   }
   if (action === "delete_mute") {
@@ -917,7 +934,7 @@ async function handleSettings(
       .delete()
       .eq("device_id", device.id)
       .eq("word", word);
-    await broadcastRefresh();
+    await broadcastRefresh([device.id]);
     return { word };
   }
   if (action === "unblock") {
@@ -927,7 +944,7 @@ async function handleSettings(
       .delete()
       .eq("id", blockId)
       .eq("device_id", device.id);
-    await broadcastRefresh();
+    await broadcastRefresh([device.id]);
     return { blockId };
   }
   if (action === "notif_read") {
@@ -970,7 +987,7 @@ async function handleSettings(
       body: "运营会在核对内容后处理你的申诉。",
       data: { reportId },
     });
-    await broadcastRefresh();
+    await broadcastRefresh([device.id]);
     return { reportId };
   }
   if (action === "erase_all") {
@@ -1009,7 +1026,7 @@ async function handleSettings(
         daily_multimodal_limit: 20,
       })
       .eq("id", device.id);
-    await broadcastRefresh();
+    await broadcastRefresh([device.id]);
     return { erased: true };
   }
   if (action === "ad_event") {

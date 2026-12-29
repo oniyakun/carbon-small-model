@@ -1,0 +1,88 @@
+import { chromium } from "@playwright/test";
+import assert from "node:assert/strict";
+
+const baseURL = process.env.E2E_BASE_URL || "http://localhost:3100";
+const browser = await chromium.launch({
+  executablePath: process.env.E2E_BROWSER || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+  headless: true,
+});
+const contexts = [];
+const created = [];
+async function action(context, action, payload = {}) {
+  const response = await context.request.post(`${baseURL}/api/action`, { data: { action, payload } });
+  const result = await response.json();
+  if (!response.ok() || !result.ok) throw new Error(`${action}: ${result.error || response.status()}`);
+  return result.data;
+}
+async function session() {
+  const context = await browser.newContext();
+  contexts.push(context);
+  await context.addInitScript(() => {
+    localStorage.setItem("csm_age13", "1");
+    localStorage.setItem("csm_rules_ok", "1");
+    sessionStorage.setItem("csm_name_later", "1");
+  });
+  const response = await context.request.get(`${baseURL}/api/state`);
+  assert.equal(response.status(), 200);
+  const state = await response.json();
+  assert.ok(state.device?.id);
+  created.push(context);
+  return { context, id: state.device.id, page: await context.newPage() };
+}
+try {
+  const asker = await session();
+  const worker = await session();
+  assert.notEqual(asker.id, worker.id);
+  let requests = 0;
+  asker.page.on("request", (request) => { if (request.url().includes("/api/state")) requests++; });
+  await asker.page.goto(baseURL, { waitUntil: "domcontentloaded" });
+  await worker.page.goto(baseURL, { waitUntil: "domcontentloaded" });
+  await asker.page.locator(".chat-view").waitFor({ timeout: 60000 });
+  await worker.page.locator(".chat-view").waitFor({ timeout: 60000 });
+  await asker.page.waitForTimeout(5000);
+  const before = requests;
+  await asker.page.waitForTimeout(10000);
+  assert.equal(requests - before, 0, "idle page should not poll");
+  console.log("PASS: idle page made no state requests in 10 seconds");
+  await asker.page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await asker.page.waitForTimeout(1000);
+  const hiddenCount = requests;
+  await asker.page.waitForTimeout(3000);
+  assert.equal(requests, hiddenCount, "hidden page should not refresh");
+  const resumed = asker.page.waitForRequest((request) => request.url().includes("/api/state"));
+  await asker.page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await resumed;
+  console.log("PASS: simulated background pause and foreground refresh");
+  await action(worker.context, "toggle_worker", { online: true, modes: ["normal"] });
+  await worker.page.reload({ waitUntil: "domcontentloaded" });
+  await worker.page.locator(".chat-view").waitFor({ timeout: 60000 });
+  const marker = `端到端验证 ${Date.now()}`;
+  await asker.page.getByRole("textbox", { name: "输入问题" }).fill(marker);
+  const submitted = asker.page.waitForResponse((response) =>
+    response.url().endsWith("/api/action") && response.request().method() === "POST");
+  await asker.page.getByRole("button", { name: "发送问题" }).click();
+  const result = await (await submitted).json();
+  assert.ok(result.ok, result.error);
+  const question = result.data;
+  await worker.page.locator(".task-window").waitFor({ timeout: 45000 });
+  const workerState = await (await worker.context.request.get(`${baseURL}/api/state`)).json();
+  assert.equal(workerState.worker.current_question?.id, question.questionId, "worker must hold the test question");
+  console.log("PASS: worker received task window");
+  const answer = `验证回答 ${Date.now()}`;
+  await action(worker.context, "answer", { questionId: question.questionId, text: answer, durationSecs: 2 });
+  await asker.page.getByText(answer, { exact: false }).first().waitFor({ timeout: 25000 });
+  console.log("PASS: asker received the answer without manual refresh");
+} finally {
+  for (const context of created) {
+    try { await action(context, "toggle_worker", { online: false }); } catch { /* cleanup continues */ }
+    try { await action(context, "erase_all"); } catch { console.warn("Test session cleanup failed"); }
+  }
+  for (const context of contexts) await context.close();
+  await browser.close();
+}

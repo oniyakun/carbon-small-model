@@ -33,7 +33,8 @@ import {
 import { Modal, ToastStack, type ToastItem } from "./Ui";
 import { Backdrop, PageFade, PopIn, StaggerItem } from "./Motion";
 import { NAV_LABELS } from "@/lib/config";
-import { REALTIME_TOPIC } from "@/lib/realtime";
+import { deviceTopic, QUEUE_TOPIC } from "@/lib/realtime-topics";
+import { refreshInterval } from "@/lib/refresh-policy";
 import { getBrowserSupabase } from "@/lib/supabase/browser";
 import type { AppState, ViewName } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -114,7 +115,7 @@ export function AppShell() {
   const [initialName, setInitialName] = useState("");
   const [savingName, setSavingName] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
-  const [chatSession, setChatSession] = useState({ key: 0, fresh: false });
+  const [chatSession, setChatSession] = useState({ key: 0, fresh: true });
   const [projectTarget, setProjectTarget] = useState<string | null>(null);
   const [revealOpen, setRevealOpen] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
@@ -123,6 +124,9 @@ export function AppShell() {
   const lastJobRef = useRef<string | null>(null);
   const initialLoadedRef = useRef(false);
   const refreshFlightRef = useRef(false);
+  const refreshPendingRef = useRef(false);
+  const [pageVisible, setPageVisible] = useState(true);
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
   const toastIdRef = useRef(0);
 
   const notify = useCallback<Notify>((message, type = "ok") => {
@@ -170,8 +174,11 @@ export function AppShell() {
     initialLoadedRef.current = true;
   }, []);
 
-  const refresh = useCallback(async () => {
-    if (refreshFlightRef.current) return;
+  const refresh = useCallback(async (): Promise<void> => {
+    if (refreshFlightRef.current) {
+      refreshPendingRef.current = true;
+      return;
+    }
     refreshFlightRef.current = true;
     try {
       const response = await fetch("/api/state", { cache: "no-store" });
@@ -186,34 +193,104 @@ export function AppShell() {
       }
     } finally {
       refreshFlightRef.current = false;
+      if (refreshPendingRef.current) {
+        refreshPendingRef.current = false;
+        window.setTimeout(() => {
+          if (!document.hidden) void refresh();
+        }, 250);
+      }
     }
   }, [applyState]);
 
   useEffect(() => {
     const firstLoad = window.setTimeout(() => void refresh(), 0);
-    const timer = window.setInterval(() => void refresh(), 1800);
+    const visibilityChanged = () => {
+      const visible = !document.hidden;
+      setPageVisible(visible);
+      if (visible) void refresh();
+    };
+    setPageVisible(!document.hidden);
+    document.addEventListener("visibilitychange", visibilityChanged);
     return () => {
       window.clearTimeout(firstLoad);
-      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", visibilityChanged);
     };
   }, [refresh]);
 
+  const deviceId = state?.device.id;
+  const workerOnline = Boolean(state?.worker.online);
+  const workerAvailable = workerOnline && !state?.worker.current_question;
+  const waitingForAnswer = Boolean(state?.questions.some(
+    (question) => question.status === "queued" || question.status === "assigned",
+  ));
+
   useEffect(() => {
+    if (!deviceId || !pageVisible) {
+      setRealtimeConnected(false);
+      return;
+    }
     let cleanup: (() => void) | undefined;
     try {
       const client = getBrowserSupabase();
+      let active = true;
+      let timer: number | undefined;
+      const scheduleRefresh = () => {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          if (active && !document.hidden) void refresh();
+        }, 250);
+      };
       const channel = client
-        .channel(REALTIME_TOPIC)
-        .on("broadcast", { event: "refresh" }, () => void refresh())
-        .subscribe();
+        .channel(deviceTopic(deviceId))
+        .on("broadcast", { event: "refresh" }, scheduleRefresh)
+        .subscribe((status) => {
+          if (!active) return;
+          setRealtimeConnected(status === "SUBSCRIBED");
+          if (status === "SUBSCRIBED") scheduleRefresh();
+        });
       cleanup = () => {
+        active = false;
+        window.clearTimeout(timer);
         void client.removeChannel(channel);
       };
     } catch {
+      setRealtimeConnected(false);
       cleanup = undefined;
     }
     return cleanup;
-  }, [refresh]);
+  }, [deviceId, pageVisible, refresh]);
+
+  useEffect(() => {
+    if (!workerAvailable || !pageVisible) return;
+    try {
+      const client = getBrowserSupabase();
+      let timer: number | undefined;
+      const channel = client.channel(QUEUE_TOPIC)
+        .on("broadcast", { event: "refresh" }, () => {
+          window.clearTimeout(timer);
+          timer = window.setTimeout(() => {
+            if (!document.hidden) void refresh();
+          }, 400 + Math.random() * 600);
+        }).subscribe();
+      return () => {
+        window.clearTimeout(timer);
+        void client.removeChannel(channel);
+      };
+    } catch {
+      // The fallback timer also handles a missing Realtime connection.
+    }
+  }, [workerAvailable, pageVisible, refresh]);
+
+  useEffect(() => {
+    if (!pageVisible) return;
+    const delay = refreshInterval({
+      visible: pageVisible, loaded: Boolean(deviceId), waiting: waitingForAnswer,
+      workerOnline, connected: realtimeConnected,
+    });
+    if (!delay) return;
+    const timer = window.setInterval(() => void refresh(), delay);
+    return () => window.clearInterval(timer);
+  }, [deviceId, pageVisible, waitingForAnswer, workerOnline, realtimeConnected, refresh]);
 
   useEffect(() => {
     const syncHash = () => {
@@ -221,15 +298,9 @@ export function AppShell() {
       if (isView(hash) && hash !== "ans") {
         viewRef.current = hash;
         setView(hash);
-        setChatSession((current) =>
-          current.fresh ? { ...current, fresh: false } : current,
-        );
       } else if (hash === "ai-start") {
         viewRef.current = "ans";
         setView("ans");
-        setChatSession((current) =>
-          current.fresh ? { ...current, fresh: false } : current,
-        );
       }
     };
     const syncGate = window.setTimeout(() => {
@@ -331,9 +402,6 @@ export function AppShell() {
   );
 
   const go = useCallback((next: ViewName) => {
-    setChatSession((current) =>
-      current.fresh ? { ...current, fresh: false } : current,
-    );
     viewRef.current = next;
     setView(next);
     setDrawerOpen(false);

@@ -1,11 +1,13 @@
 import { createAdminClient } from "./supabase/admin";
+import { deviceTopic, QUEUE_TOPIC } from "./realtime-topics";
 
-export const REALTIME_TOPIC = "carbon-small-model:refresh";
-
-export async function broadcastRefresh() {
+export async function broadcastRefresh(deviceIds: string[], queue = false) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SECRET_KEY;
   if (!url || !key) return;
+  const topics = [...new Set(deviceIds)].map(deviceTopic);
+  if (queue) topics.push(QUEUE_TOPIC);
+  if (!topics.length) return;
   try {
     await fetch(`${url}/realtime/v1/api/broadcast`, {
       method: "POST",
@@ -15,13 +17,11 @@ export async function broadcastRefresh() {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        messages: [
-          {
-            topic: REALTIME_TOPIC,
+        messages: topics.map((topic) => ({
+            topic,
             event: "refresh",
             payload: { at: Date.now() },
-          },
-        ],
+          })),
       }),
       cache: "no-store",
     });
