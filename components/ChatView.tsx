@@ -32,6 +32,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { AnimatePresence } from "motion/react";
 import {
   MODES,
   MODE_ORDER,
@@ -42,8 +43,9 @@ import {
   type Mode,
 } from "@/lib/config";
 import type { AnswerRecord, AppState, QuestionRecord } from "@/lib/types";
-import { cn, formatTime, modelColors, truncate } from "@/lib/utils";
+import { cn, modelColors, truncate } from "@/lib/utils";
 import { ChatMessage } from "./ChatMessage";
+import { PopIn, RiseIn } from "./Motion";
 import "./chat.css";
 
 interface ChatViewProps {
@@ -75,18 +77,27 @@ function getErrorMessage(error: unknown) {
 
 const swallowHandledError = () => undefined;
 
+function CarbonSignal({ assigned }: { assigned: boolean }) {
+  return (
+    <svg
+      className={cn("carbon-signal", assigned && "is-assigned")}
+      viewBox="0 0 76 30"
+      aria-hidden="true"
+    >
+      <path className="signal-track" d="M2 15 H12 L17 11 L22 19 L28 5 L35 25 L41 10 L47 18 L53 13 L58 15 H74" />
+      <path className="signal-wave" d="M2 15 H12 L17 11 L22 19 L28 5 L35 25 L41 10 L47 18 L53 13 L58 15 H74" />
+    </svg>
+  );
+}
+
 function WaitState({
   question,
   hasWorkers,
   onGoWorker,
-  onDemo,
-  busy,
 }: {
   question: QuestionRecord;
   hasWorkers: boolean;
   onGoWorker: () => void;
-  onDemo: () => void;
-  busy: boolean;
 }) {
   const [lineIndex, setLineIndex] = useState(0);
   const lines = WAIT_LINES[question.mode] ?? WAIT_LINES.normal;
@@ -111,11 +122,7 @@ function WaitState({
                 : "模型池目前安静得有点可疑"}
           </span>
         </div>
-        <div className="thinking-dots" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </div>
+        <CarbonSignal assigned={question.status === "assigned"} />
       </div>
       <div className="chat-wait-bar">
         <i />
@@ -124,19 +131,11 @@ function WaitState({
         <div className="chat-no-worker">
           <div>
             <Sparkles size={16} />
-            <span>没有真人值班？可以先看看演示值班员，也可以亲自上场赚算力。</span>
+            <span>暂无值班员在线。你也可以亲自上场回答问题。</span>
           </div>
           <div className="row wrap">
             <button className="ghost-btn small" onClick={onGoWorker}>
               换我当模型
-            </button>
-            <button
-              className="pill-btn small"
-              disabled={busy}
-              onClick={onDemo}
-            >
-              {busy ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
-              演示模型回答
             </button>
           </div>
         </div>
@@ -497,19 +496,15 @@ function RevealDialog({
   return (
     <div className="modal-backdrop" role="presentation">
       <div className="modal-card reveal-card" role="dialog" aria-modal="true" aria-label="碳基小模型揭示">
-        <div className="reveal-avatar">
-          <span className="reveal-label">100% 碳基参数</span>
-        </div>
+        <div className="reveal-kicker">碳基小模型</div>
         <h2>你的算力余额见底了。</h2>
         <p className="reveal-lead">
-          其实，你一直在和真实的人类聊天。这里没有 GPU 集群，
-          只有一群认真扮演 AI 的碳基小模型。
+          这里的回答由真人提供。你可以加入值班，通过回答问题赚取算力。
         </p>
         <div className="reveal-balance">
           <span>当前余额</span>
           <strong>{deviceCredits} 算力</strong>
         </div>
-        <p>下一轮，换你当模型。回答一个真实问题，就能赚回算力。</p>
         <div className="reveal-actions">
           <button className="pill-btn" onClick={onGoWorker}>
             <Sparkles size={17} /> 换我当模型
@@ -541,7 +536,6 @@ export function ChatView({
   const [thinkingOpen, setThinkingOpen] = useState(false);
   const [forceNewRoom, setForceNewRoom] = useState(startFreshRoom);
   const [sending, setSending] = useState(false);
-  const [demoBusy, setDemoBusy] = useState(false);
   const [reportTarget, setReportTarget] = useState<{
     question: QuestionRecord;
     answer: AnswerRecord;
@@ -569,6 +563,13 @@ export function ChatView({
   const visibleQuestions = useMemo(
     () => (forceNewRoom ? [] : questions),
     [forceNewRoom, questions],
+  );
+
+  const [settledAnswerIds] = useState(
+    () =>
+      new Set(
+        questions.filter((question) => question.answer).map((question) => question.id),
+      ),
   );
 
   const latestPending = useMemo(
@@ -609,7 +610,6 @@ export function ChatView({
 
   const submitQuestion = useCallback(
     async (options?: {
-      demo?: boolean;
       overrideText?: string;
       adultConfirmed?: boolean;
     }) => {
@@ -631,28 +631,23 @@ export function ChatView({
         return;
       }
       setSending(true);
-      setDemoBusy(Boolean(options?.demo));
       try {
         await act("ask", {
           text: cleanText,
           mode,
           level,
-          demo: Boolean(options?.demo),
           newRoom: forceNewRoom,
           roomId: forceNewRoom ? null : selectedRoom ?? state.room_id,
           context: contextIds,
         });
-        if (!options?.demo) {
-          setText("");
-          setForceNewRoom(false);
-          onRoomStarted?.();
-        }
+        setText("");
+        setForceNewRoom(false);
+        onRoomStarted?.();
         await refresh();
       } catch {
         swallowHandledError();
       } finally {
         setSending(false);
-        setDemoBusy(false);
       }
     },
     [
@@ -672,31 +667,6 @@ export function ChatView({
       text,
     ],
   );
-
-  const demoAnswerFor = async (question: QuestionRecord) => {
-    if (state.device.credits < MODES[question.mode].cost) {
-      setRevealOpen(true);
-      return;
-    }
-    setDemoBusy(true);
-    try {
-      await act("ask", {
-        text: question.text,
-        mode: question.mode,
-        level: question.thinking_level,
-        demo: true,
-        newRoom: false,
-        roomId: question.room_id,
-        context: contextIds,
-      });
-      await refresh();
-      notify("演示值班员已输出回答", "ok");
-    } catch {
-      swallowHandledError();
-    } finally {
-      setDemoBusy(false);
-    }
-  };
 
   const runAction = async (
     action: string,
@@ -781,6 +751,7 @@ export function ChatView({
 
   return (
     <div className={cn("chat-view", visibleQuestions.length === 0 && "chat-view-empty")}>
+      <div className="chat-aura" aria-hidden="true" />
       <div className="view-scroll" onClick={() => {
         setModeOpen(false);
         setThinkingOpen(false);
@@ -797,15 +768,10 @@ export function ChatView({
               {visibleQuestions.map((question) => {
                 const isLatest = question.id === visibleQuestions.at(-1)?.id;
                 return (
-                  <div key={question.id}>
-                    {question.answer && (
-                      <div className="chat-turn-time">
-                        <span>第 {(visibleQuestions.indexOf(question) || 0) + 1} 轮</span>
-                        <span>{formatTime(question.created_at)}</span>
-                      </div>
-                    )}
+                  <div className="chat-turn-group" key={question.id}>
                     <ChatMessage
                       question={question}
+                      reveal={!settledAnswerIds.has(question.id)}
                       onRate={handleRate}
                       onSuper={handleSuper}
                       onReport={(targetQuestion, answer, blockOnly) =>
@@ -827,13 +793,13 @@ export function ChatView({
                       question.status !== "expired" &&
                       isLatest && (
                         <div className="chat-pending-wrap">
-                          <WaitState
-                            question={question}
-                            hasWorkers={hasWorkers}
-                            onGoWorker={onGoWorker}
-                            onDemo={() => void demoAnswerFor(question)}
-                            busy={demoBusy}
-                          />
+                          <RiseIn distance={10}>
+                            <WaitState
+                              question={question}
+                              hasWorkers={hasWorkers}
+                              onGoWorker={onGoWorker}
+                            />
+                          </RiseIn>
                         </div>
                       )}
                     {!question.answer &&
@@ -872,8 +838,9 @@ export function ChatView({
             </div>
           )}
           <div className="composer-box">
+            <AnimatePresence>
             {modeOpen && (
-              <div className="popover left mode-popover">
+              <PopIn className="popover left mode-popover">
                 <div className="mode-popover-title">
                   <span>选择碳基输出方式</span>
                   <small>算力越高，模型越有耐心</small>
@@ -913,11 +880,13 @@ export function ChatView({
                 <button className="mode-token-link" onClick={onOpenTokens}>
                   我的算力：{state.device.credits} · 前往算力中心
                 </button>
-              </div>
+              </PopIn>
             )}
+            </AnimatePresence>
 
+            <AnimatePresence>
             {thinkingOpen && (
-              <div className="popover left thinking-popover">
+              <PopIn className="popover left thinking-popover">
                 <div className="thinking-pop-head">
                   <span>
                     <Brain size={17} />
@@ -948,8 +917,9 @@ export function ChatView({
                     ? " 模型会多花几秒假装深度推理，但不额外收费。"
                     : " 这只是时间预算，不是真实 GPU 温度。"}
                 </p>
-              </div>
+              </PopIn>
             )}
+            </AnimatePresence>
 
             <textarea
               ref={textareaRef}
@@ -1003,12 +973,12 @@ export function ChatView({
                 <span>{THINKING_LABELS[level - 1]}</span>
               </button>
               <button
-                className="send-btn"
+                className={cn("send-btn", text.trim() && "ready")}
                 disabled={sending || !text.trim()}
                 onClick={() => void submitQuestion()}
                 aria-label="发送问题"
               >
-                {sending && !demoBusy ? (
+                {sending ? (
                   <Loader2 size={18} className="spin" />
                 ) : (
                   <ArrowUp size={20} />
@@ -1030,18 +1000,23 @@ export function ChatView({
             <div className="chat-suggestion-row">
               {["安慰一下今天有点累的人", "画一只值班的碳基小模型", "讲一个悬疑故事"].map(
                 (suggestion, index) => (
-                  <button
+                  <RiseIn
                     key={suggestion}
-                    className="chat-suggestion"
-                    onClick={() => {
-                      setMode(index === 1 ? "draw" : "normal");
-                      setText(suggestion);
-                      textareaRef.current?.focus();
-                    }}
+                    distance={10}
+                    delay={0.08 + index * 0.07}
                   >
-                    {index === 1 ? <Brush size={15} /> : <Sparkles size={15} />}
-                    {suggestion}
-                  </button>
+                    <button
+                      className="chat-suggestion"
+                      onClick={() => {
+                        setMode(index === 1 ? "draw" : "normal");
+                        setText(suggestion);
+                        textareaRef.current?.focus();
+                      }}
+                    >
+                      {index === 1 ? <Brush size={15} /> : <Sparkles size={15} />}
+                      {suggestion}
+                    </button>
+                  </RiseIn>
                 ),
               )}
             </div>

@@ -423,6 +423,39 @@
   display: none;
 }
 
+.app-shell .gate-modal {
+  width: min(440px, calc(100vw - 32px));
+  padding: 26px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  text-align: left;
+}
+
+.app-shell .gate-modal::before {
+  display: none;
+}
+
+.app-shell .gate-modal .gate-title {
+  margin: 0 0 8px;
+  font-size: 23px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+
+.app-shell .gate-modal p {
+  margin: 0;
+  color: var(--mute);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.app-shell .gate-modal .check-row {
+  margin: 20px 0;
+  font-size: 13px;
+}
+
 .app-shell .answer-block .text-mark {
   margin-top: 1px;
 }
@@ -662,6 +695,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  width: 100%;
 }
 
 .sidebar-date-label,
@@ -673,6 +707,8 @@
 
 .sidebar-room {
   display: flex;
+  width: 100%;
+  min-width: 0;
   align-items: center;
   min-height: 36px;
   padding: 0 10px;
@@ -683,6 +719,7 @@
 }
 
 .sidebar-room span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

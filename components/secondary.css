@@ -1294,6 +1294,140 @@
   color: var(--green);
 }
 
+.token-page .token-heading {
+  margin-bottom: 28px;
+}
+
+.token-page .token-heading h1 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0;
+}
+
+.token-page .token-heading p,
+.token-page .sec-wallet-hero p {
+  margin: 6px 0 0;
+  color: var(--mute);
+  font-size: 14px;
+}
+
+.token-page .sec-wallet-hero {
+  min-height: 0;
+  align-items: flex-end;
+  padding: 22px 0 24px;
+  margin-bottom: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+}
+
+.token-page .sec-wallet-hero span {
+  color: var(--mute);
+  font-size: 13px;
+}
+
+.token-page .sec-wallet-hero strong {
+  margin: 5px 0 0;
+  font-size: 52px;
+  font-weight: 550;
+  letter-spacing: -0.035em;
+}
+
+.token-page .token-unit {
+  padding-bottom: 3px;
+}
+
+.token-page .sec-token-grid {
+  grid-template-columns: 1fr 1fr;
+  gap: 30px;
+  margin: 0;
+}
+
+.token-page .sec-panel {
+  padding: 24px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.token-page .sec-panel-title > svg {
+  display: none;
+}
+
+.token-page .sec-color-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.token-page .sec-color-card {
+  align-items: center;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.token-page .sec-color-card:disabled {
+  opacity: 0.6;
+}
+
+.token-page .sec-color-card.active {
+  border-color: var(--line);
+  background: var(--bub);
+}
+
+.token-swatch {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border-radius: 50%;
+}
+
+.token-page .sec-color-card strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.token-page .sec-color-card small {
+  font-size: 11px;
+}
+
+.token-page .sec-upgrade-row,
+.token-page .sec-limit-meter {
+  border-radius: 9px;
+  background: var(--bg-elevated);
+}
+
+.token-page .sec-ledger {
+  border-top: 1px solid var(--line);
+}
+
+.token-page .sec-ledger .sec-empty {
+  min-height: 130px;
+  padding: 20px 0;
+  align-items: flex-start;
+  text-align: left;
+}
+
+.token-page .sec-ledger .sec-empty-icon {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .token-page .sec-token-grid {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+
 .sec-notification {
   display: flex;
   align-items: flex-start;

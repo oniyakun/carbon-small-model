@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect } from "react";
+import { AnimatePresence } from "motion/react";
 import { X } from "lucide-react";
+import { Backdrop, PopIn } from "./Motion";
 import { cn } from "@/lib/utils";
 
 export interface ToastItem {
@@ -57,38 +59,40 @@ export function Modal({
     return () => window.removeEventListener("keydown", handleKey);
   }, [dismissible, onClose, open]);
 
-  if (!open) return null;
-
   return (
-    <div
-      className="modal-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (dismissible && event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section
-        className={cn("modal-card", wide && "wide", className)}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-      >
-        {(title || dismissible) && (
-          <div className="modal-heading">
-            <div>
-              {eyebrow && <div className="modal-eyebrow">{eyebrow}</div>}
-              {title && <h2>{title}</h2>}
-            </div>
-            {dismissible && (
-              <button className="icon-btn" onClick={onClose} aria-label="关闭弹窗">
-                <X size={19} />
-              </button>
+    <AnimatePresence>
+      {open && (
+        <Backdrop
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (dismissible && event.target === event.currentTarget) onClose();
+          }}
+        >
+          <PopIn
+            className={cn("modal-card", wide && "wide", className)}
+            role="dialog"
+            aria-modal="true"
+            aria-label={title}
+          >
+            {(title || dismissible) && (
+              <div className="modal-heading">
+                <div>
+                  {eyebrow && <div className="modal-eyebrow">{eyebrow}</div>}
+                  {title && <h2>{title}</h2>}
+                </div>
+                {dismissible && (
+                  <button className="icon-btn" onClick={onClose} aria-label="关闭弹窗">
+                    <X size={19} />
+                  </button>
+                )}
+              </div>
             )}
-          </div>
-        )}
-        {children}
-      </section>
-    </div>
+            {children}
+          </PopIn>
+        </Backdrop>
+      )}
+    </AnimatePresence>
   );
 }
 
@@ -101,16 +105,19 @@ export function ToastStack({
 }) {
   return (
     <div className="toast-stack" aria-live="polite" aria-atomic="false">
-      {items.map((item) => (
-        <button
-          key={item.id}
-          className={cn("toast", item.type === "error" && "toast-error")}
-          onClick={() => onDismiss(item.id)}
-          title="点击关闭"
-        >
-          {item.message}
-        </button>
-      ))}
+      <AnimatePresence initial={false}>
+        {items.map((item) => (
+          <PopIn
+            key={item.id}
+            className={cn("toast", item.type === "error" && "toast-error")}
+            onClick={() => onDismiss(item.id)}
+            title="点击关闭"
+            role="status"
+          >
+            {item.message}
+          </PopIn>
+        ))}
+      </AnimatePresence>
     </div>
   );
 }

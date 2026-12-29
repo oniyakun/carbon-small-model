@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { AnimatePresence } from "motion/react";
 import {
   Bell,
   Bot,
@@ -29,7 +30,8 @@ import {
   SettingsView,
   TokenView,
 } from "./SecondaryViews";
-import { BrandMark, LoadingDots, Modal, ToastStack, type ToastItem } from "./Ui";
+import { Modal, ToastStack, type ToastItem } from "./Ui";
+import { Backdrop, PageFade, PopIn, StaggerItem } from "./Motion";
 import { NAV_LABELS } from "@/lib/config";
 import { REALTIME_TOPIC } from "@/lib/realtime";
 import { getBrowserSupabase } from "@/lib/supabase/browser";
@@ -107,6 +109,10 @@ export function AppShell() {
   const [gate, setGate] = useState<Gate>(null);
   const [ageChecked, setAgeChecked] = useState(false);
   const [rulesChecked, setRulesChecked] = useState(false);
+  const [gatesReady, setGatesReady] = useState(false);
+  const [nameDismissed, setNameDismissed] = useState(false);
+  const [initialName, setInitialName] = useState("");
+  const [savingName, setSavingName] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
   const [chatSession, setChatSession] = useState({ key: 0, fresh: false });
   const [projectTarget, setProjectTarget] = useState<string | null>(null);
@@ -235,6 +241,8 @@ export function AppShell() {
       window.localStorage.removeItem("csm_theme");
       if (!ageOk) setGate("age");
       else if (!rulesOk) setGate("rules");
+      setNameDismissed(window.sessionStorage.getItem("csm_name_later") === "1");
+      setGatesReady(true);
     }, 0);
     window.addEventListener("hashchange", syncHash);
     return () => {
@@ -243,23 +251,25 @@ export function AppShell() {
     };
   }, []);
 
+  const revealEligible = Boolean(state && !state.device.revealed &&
+    state.device.credits === 0 && (state.device.stats_answered > 0 ||
+      state.questions.some((question) => question.answer)));
+
   useEffect(() => {
-    if (!state?.device.revealed && state?.device.credits === 0) {
-      const answered = state.questions.some((question) => question.answer);
-      const worked = state.device.stats_answered > 0;
-      const seen = window.localStorage.getItem("csm_reveal_seen") === "1";
-      if ((answered || worked) && !seen) {
-        const timer = window.setTimeout(() => setRevealOpen(true), 2000);
-        return () => window.clearTimeout(timer);
-      }
-    }
-  }, [state]);
+    if (!revealEligible || window.localStorage.getItem("csm_reveal_seen") === "1") return;
+    const timer = window.setTimeout(() => {
+      if (window.localStorage.getItem("csm_reveal_seen") === "1") return;
+      window.localStorage.setItem("csm_reveal_seen", "1");
+      setRevealOpen(true);
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [revealEligible]);
 
   useEffect(() => {
     if (!taskOpen) return;
     const previous = document.activeElement as HTMLElement | null;
     const frame = window.requestAnimationFrame(() => {
-      document.querySelector<HTMLElement>(".task-window-header button")?.focus();
+      document.querySelector<HTMLElement>(".task-window")?.focus();
     });
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !(event.target as Element | null)?.closest(".modal-backdrop")) {
@@ -371,21 +381,44 @@ export function AppShell() {
     setGate(null);
   };
 
+  const saveInitialName = async () => {
+    const name = initialName.trim();
+    if (name.length < 2 || savingName) return;
+    setSavingName(true);
+    try {
+      await act("set_name", { name });
+      await refresh();
+      notify("名字已设置");
+    } catch {
+      notify("名字未能保存，请稍后重试", "error");
+    } finally {
+      setSavingName(false);
+    }
+  };
+
+  const dismissName = () => {
+    window.sessionStorage.setItem("csm_name_later", "1");
+    setNameDismissed(true);
+  };
+
   if (!state) {
     return (
       <div className="loading-screen" data-theme="dark">
-        <div className="loading-lockup">
-          <BrandMark size="xl" />
+        <div className="loading-lockup" role="status" aria-live="polite">
+          <div className="loading-wordmark">碳基小模型</div>
           {fatal ? (
             <>
-              <strong>暂时连不上模型池</strong>
-              <span>{fatal}</span>
+              <strong className="loading-error-title">暂时连不上模型池</strong>
+              <span className="loading-error-detail">{fatal}</span>
               <button className="pill-btn small" onClick={() => void refresh()}>
                 重新连接
               </button>
             </>
           ) : (
-            <span>正在唤醒碳基小模型 <LoadingDots /></span>
+            <>
+              <div className="loading-track" aria-hidden="true"><i /></div>
+              <span className="loading-caption">正在连接模型池</span>
+            </>
           )}
         </div>
       </div>
@@ -463,6 +496,8 @@ export function AppShell() {
       </header>
 
       <main className="app-main">
+        <AnimatePresence mode="wait" initial={false}>
+        <PageFade key={view}>
         {view === "ask" && (
           <ChatView
             key={chatSession.key}
@@ -536,6 +571,8 @@ export function AppShell() {
             )}
           </div>
         )}
+        </PageFade>
+        </AnimatePresence>
       </main>
 
       <div
@@ -610,14 +647,15 @@ export function AppShell() {
             <div className="sidebar-room-group" key={group.label}>
               <div className="sidebar-date-label">{group.label}</div>
               {group.rooms.map((room) => (
+                <StaggerItem key={room.id} step={0.03}>
                 <button
-                  key={room.id}
                   className={cn("sidebar-room", view === "ask" && (selectedRoom ?? state.room_id) === room.id && !chatSession.fresh && "active")}
                   onClick={() => openRoom(room.id)}
                   title={room.title}
                 >
                   <span>{room.title}</span>
                 </button>
+                </StaggerItem>
               ))}
             </div>
           ))}
@@ -642,11 +680,21 @@ export function AppShell() {
         </div>
       </aside>
 
+      <AnimatePresence>
       {taskOpen && currentJob && (
-        <div className="task-window-backdrop" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) setTaskOpen(false);
-        }}>
-          <section className="task-window" role="dialog" aria-modal="true" aria-label="碳基模型回答窗口">
+        <Backdrop
+          className="task-window-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setTaskOpen(false);
+          }}
+        >
+          <PopIn
+            className="task-window"
+            role="dialog"
+            aria-modal="true"
+            aria-label="碳基模型回答窗口"
+            tabIndex={-1}
+          >
             <header className="task-window-header">
               <div>
                 <strong>碳基模型值班</strong>
@@ -665,17 +713,15 @@ export function AppShell() {
               onOpenTokens={() => { setTaskOpen(false); go("tokens"); }}
               taskOnly
             />
-          </section>
-        </div>
+          </PopIn>
+        </Backdrop>
       )}
+      </AnimatePresence>
 
       <Modal open={gate === "age"} onClose={() => undefined} dismissible={false} className="gate-modal">
-        <div className="gate-art">
-          <BrandMark size="xl" />
-        </div>
-        <div className="modal-eyebrow">欢迎来到</div>
-        <h2 className="gate-title">碳基小模型</h2>
-        <p>这里没有 GPU 集群，只有一群认真假装 AI 的真人。请先确认你的年龄，再开始这场碳基实验。</p>
+        <div className="reveal-kicker">碳基小模型</div>
+        <h2 className="gate-title">欢迎来到碳基小模型</h2>
+        <p>这里的回答来自真人。开始之前，请确认你的年龄并阅读使用条款。</p>
         <label className="check-row">
           <input
             type="checkbox"
@@ -712,6 +758,35 @@ export function AppShell() {
       </Modal>
 
       <Modal
+        open={gatesReady && gate === null && !state.device.display_name && !nameDismissed}
+        onClose={dismissName}
+        className="name-onboarding"
+      >
+        <div className="reveal-kicker">碳基小模型</div>
+        <h2>给自己取个名字</h2>
+        <p>这个名字会显示在你的回答中。首次取名免费。</p>
+        <form onSubmit={(event) => { event.preventDefault(); void saveInitialName(); }}>
+          <input
+            id="initial-model-name"
+            aria-label="昵称"
+            value={initialName}
+            onChange={(event) => setInitialName(event.target.value)}
+            placeholder="例如：阿碳"
+            minLength={2}
+            maxLength={12}
+            autoFocus
+            required
+          />
+          <div className="name-onboarding-actions">
+            <button type="button" className="ghost-btn" onClick={dismissName}>稍后再说</button>
+            <button type="submit" className="pill-btn" disabled={savingName || initialName.trim().length < 2}>
+              {savingName ? "保存中…" : "保存名字"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
         open={revealOpen}
         onClose={() => {
           setRevealOpen(false);
@@ -719,13 +794,10 @@ export function AppShell() {
         }}
         className="reveal-modal"
       >
-        <div className="reveal-orbit">
-          <BrandMark size="xl" />
-        </div>
-        <div className="modal-eyebrow">系统揭晓</div>
-        <h2>被你发现了：这里都是真人。</h2>
+        <div className="reveal-kicker">碳基小模型</div>
+        <h2>这里的回答来自真人</h2>
         <p>
-          刚才的回答没有经过硅基芯片，只经过了一位碳基小模型。算力余额见底后，你可以去值班，把回答赚回来。
+          你的算力余额已用完。你也可以加入值班，通过回答问题赚取算力。
         </p>
         <div className="modal-actions stretch">
           <button

@@ -65,6 +65,62 @@ type DbProject = {
   updated_at: string;
 };
 
+const CONTEXT_TURN_LIMIT = 6;
+
+function buildAnswerRecord(
+  answer: DbAnswer,
+  worker: { display_name: string; model_color: number; model_level: number } | undefined,
+  ratings: DbRating[],
+  deviceId: string,
+): AnswerRecord {
+  const mine = ratings.find((rating) => rating.device_id === deviceId);
+  return {
+    id: answer.id,
+    question_id: answer.question_id,
+    worker_device_id: answer.worker_device_id,
+    worker_name: worker?.display_name || "匿名碳基模型",
+    worker_color: worker?.model_color ?? 0,
+    worker_level: worker?.model_level ?? 0,
+    text: answer.text,
+    image_url: answer.image_url,
+    audio_url: answer.audio_url,
+    speech_text: answer.speech_text,
+    voice_effect: answer.voice_effect,
+    duration_secs: answer.duration_secs,
+    draw_ms: answer.draw_ms,
+    blur: answer.blur,
+    is_demo: answer.is_demo,
+    super_count: answer.super_count,
+    up_count: ratings.filter((rating) => rating.value === "up").length,
+    down_count: ratings.filter((rating) => rating.value === "down").length,
+    my_rating: mine?.value ?? null,
+    my_super_count: mine?.super_count ?? 0,
+    created_at: answer.created_at,
+  };
+}
+
+function toQuestionRecord(
+  question: DbQuestion,
+  answer: AnswerRecord | null,
+): QuestionRecord {
+  return {
+    id: question.id,
+    room_id: question.room_id,
+    text: question.text,
+    mode: question.mode,
+    thinking_level: question.thinking_level,
+    status: question.status,
+    created_at: question.created_at,
+    assigned_at: question.assigned_at,
+    answered_at: question.answered_at,
+    deadline: question.deadline,
+    expires_at: question.expires_at,
+    reward: question.reward,
+    assigned_device_id: question.assigned_device_id,
+    answer,
+  };
+}
+
 async function expireStale(supabase: SupabaseClient) {
   const now = new Date().toISOString();
   await supabase
@@ -76,7 +132,7 @@ async function expireStale(supabase: SupabaseClient) {
     .from("questions")
     .update({ status: "expired" })
     .eq("status", "assigned")
-    .lt("deadline", new Date(Date.now() - 20_000).toISOString());
+    .lt("deadline", now);
 }
 
 async function claimIfAvailable(
@@ -119,6 +175,26 @@ export async function buildAppState(
       .select("*")
       .single();
     session = inserted.data;
+  }
+
+  // An expired or completed question must not keep the worker's desk occupied.
+  const heldQuestionId = session?.current_question_id as string | null;
+  if (heldQuestionId) {
+    const { data: held, error } = await supabase
+      .from("questions")
+      .select("status,assigned_device_id")
+      .eq("id", heldQuestionId)
+      .maybeSingle();
+    if (!error && (!held || held.status !== "assigned" || held.assigned_device_id !== deviceId)) {
+      const cleared = await supabase
+        .from("worker_sessions")
+        .update({ current_question_id: null })
+        .eq("device_id", deviceId)
+        .eq("current_question_id", heldQuestionId)
+        .select("*")
+        .maybeSingle();
+      if (cleared.data) session = cleared.data;
+    }
   }
 
   const workerOnline = Boolean(session?.online);
@@ -261,69 +337,82 @@ export async function buildAppState(
   for (const answer of dbAnswers) {
     const worker = workerMap.get(answer.worker_device_id);
     const ratings = ratingsByAnswer.get(answer.id) ?? [];
-    const mine = ratings.find((rating) => rating.device_id === deviceId);
-    answerByQuestion.set(answer.question_id, {
-      id: answer.id,
-      question_id: answer.question_id,
-      worker_device_id: answer.worker_device_id,
-      worker_name: worker?.display_name || "匿名碳基模型",
-      worker_color: worker?.model_color ?? 0,
-      worker_level: worker?.model_level ?? 0,
-      text: answer.text,
-      image_url: answer.image_url,
-      audio_url: answer.audio_url,
-      speech_text: answer.speech_text,
-      voice_effect: answer.voice_effect,
-      duration_secs: answer.duration_secs,
-      draw_ms: answer.draw_ms,
-      blur: answer.blur,
-      is_demo: answer.is_demo,
-      super_count: answer.super_count,
-      up_count: ratings.filter((rating) => rating.value === "up").length,
-      down_count: ratings.filter((rating) => rating.value === "down").length,
-      my_rating: mine?.value ?? null,
-      my_super_count: mine?.super_count ?? 0,
-      created_at: answer.created_at,
-    });
+    answerByQuestion.set(
+      answer.question_id,
+      buildAnswerRecord(answer, worker, ratings, deviceId),
+    );
   }
 
-  const questions: QuestionRecord[] = dbQuestions.map((question) => ({
-    id: question.id,
-    room_id: question.room_id,
-    text: question.text,
-    mode: question.mode,
-    thinking_level: question.thinking_level,
-    status: question.status,
-    created_at: question.created_at,
-    assigned_at: question.assigned_at,
-    answered_at: question.answered_at,
-    deadline: question.deadline,
-    expires_at: question.expires_at,
-    reward: question.reward,
-    assigned_device_id: question.assigned_device_id,
-    answer: answerByQuestion.get(question.id) ?? null,
-  }));
+  const questions: QuestionRecord[] = dbQuestions.map((question) =>
+    toQuestionRecord(question, answerByQuestion.get(question.id) ?? null),
+  );
 
   let currentQuestion: QuestionRecord | null = null;
   const currentDb = currentQuestionResult.data as DbQuestion | null;
   if (currentDb) {
-    const currentAnswer = answerByQuestion.get(currentDb.id) ?? null;
-    currentQuestion = {
-      id: currentDb.id,
-      room_id: currentDb.room_id,
-      text: currentDb.text,
-      mode: currentDb.mode,
-      thinking_level: currentDb.thinking_level,
-      status: currentDb.status,
-      created_at: currentDb.created_at,
-      assigned_at: currentDb.assigned_at,
-      answered_at: currentDb.answered_at,
-      deadline: currentDb.deadline,
-      expires_at: currentDb.expires_at,
-      reward: currentDb.reward,
-      assigned_device_id: currentDb.assigned_device_id,
-      answer: currentAnswer,
-    };
+    currentQuestion = toQuestionRecord(
+      currentDb,
+      answerByQuestion.get(currentDb.id) ?? null,
+    );
+  }
+
+  let workerContext: QuestionRecord[] = [];
+  if (currentDb) {
+    const contextQuestionsResult = await supabase
+      .from("questions")
+      .select("*")
+      .eq("room_id", currentDb.room_id)
+      .neq("id", currentDb.id)
+      .eq("status", "answered")
+      .lt("created_at", currentDb.created_at)
+      .order("created_at", { ascending: false })
+      .limit(CONTEXT_TURN_LIMIT);
+    const contextDbQuestions = (contextQuestionsResult.data ?? []) as DbQuestion[];
+    const contextQuestionIds = contextDbQuestions.map((question) => question.id);
+
+    if (contextQuestionIds.length) {
+      const contextAnswersResult = await supabase
+        .from("answers")
+        .select("*")
+        .in("question_id", contextQuestionIds);
+      const contextAnswerRows = (contextAnswersResult.data ?? []) as DbAnswer[];
+      const contextWorkerIds = Array.from(
+        new Set(contextAnswerRows.map((answer) => answer.worker_device_id)),
+      );
+      const contextWorkersResult = contextWorkerIds.length
+        ? await supabase
+            .from("devices")
+            .select("id,display_name,model_color,model_level")
+            .in("id", contextWorkerIds)
+        : { data: [] };
+      const contextWorkerMap = new Map(
+        ((contextWorkersResult.data ?? []) as Array<{
+          id: string;
+          display_name: string;
+          model_color: number;
+          model_level: number;
+        }>).map((worker) => [worker.id, worker]),
+      );
+      const contextAnswerByQuestion = new Map<string, AnswerRecord>();
+      for (const answer of contextAnswerRows) {
+        contextAnswerByQuestion.set(
+          answer.question_id,
+          buildAnswerRecord(
+            answer,
+            contextWorkerMap.get(answer.worker_device_id),
+            [],
+            deviceId,
+          ),
+        );
+      }
+      workerContext = contextDbQuestions
+        .map((question) =>
+          toQuestionRecord(question, contextAnswerByQuestion.get(question.id) ?? null),
+        )
+        .sort(
+          (left, right) => Date.parse(left.created_at) - Date.parse(right.created_at),
+        );
+    }
   }
 
   const dbProjects = (projectsResult.data ?? []) as DbProject[];
@@ -408,6 +497,7 @@ export async function buildAppState(
       online: Boolean(currentSession?.online),
       modes: workerModes,
       current_question: currentQuestion,
+      context: workerContext,
     },
     questions,
     room_id: questions[0]?.room_id ?? null,

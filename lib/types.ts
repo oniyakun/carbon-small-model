@@ -148,6 +148,7 @@ export interface AppState {
     online: boolean;
     modes: Mode[];
     current_question: QuestionRecord | null;
+    context: QuestionRecord[];
   };
   questions: QuestionRecord[];
   room_id: string | null;

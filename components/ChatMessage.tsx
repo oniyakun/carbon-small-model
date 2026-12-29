@@ -1,3 +1,5 @@
+"use client";
+
 /* eslint-disable @next/next/no-img-element */
 
 import {
@@ -14,9 +16,11 @@ import {
   ThumbsDown,
   ThumbsUp,
 } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 import type { AnswerRecord, QuestionRecord } from "@/lib/types";
 import { MODES } from "@/lib/config";
-import { cn } from "@/lib/utils";
+import { EASE_OUT, RISE, riseTransition } from "@/lib/motion";
+import { cn, formatTime } from "@/lib/utils";
 
 const MODE_ICONS = {
   normal: MessageCircle,
@@ -27,6 +31,7 @@ const MODE_ICONS = {
 
 interface ChatMessageProps {
   question: QuestionRecord;
+  reveal?: boolean;
   onRate: (answer: AnswerRecord, value: "up" | "down" | "none") => void;
   onSuper: (answer: AnswerRecord) => void;
   onReport: (question: QuestionRecord, answer: AnswerRecord, blockOnly?: boolean) => void;
@@ -46,8 +51,50 @@ function formatDuration(answer: AnswerRecord, question: QuestionRecord) {
   return null;
 }
 
+const SEGMENT_BREAK = "。！？!?…；;：:";
+
+function splitSegments(text: string) {
+  const segments: string[] = [];
+  let current = "";
+  for (const char of text) {
+    current += char;
+    if (SEGMENT_BREAK.includes(char)) {
+      segments.push(current);
+      current = "";
+    }
+  }
+  if (current) segments.push(current);
+  return segments.length ? segments : [text];
+}
+
+function AnswerText({ text, reveal }: { text: string; reveal: boolean }) {
+  const reduce = useReducedMotion();
+  const segments = reveal && !reduce ? splitSegments(text) : [text];
+  const step = Math.min(0.085, 1.1 / Math.max(1, segments.length));
+
+  return (
+    <p className="answer-text">
+      {segments.map((segment, index) => (
+        <motion.span
+          key={`${index}-${segment.slice(0, 4)}`}
+          initial={reveal && !reduce ? { opacity: 0, filter: "blur(3px)" } : false}
+          animate={{ opacity: 1, filter: "blur(0px)" }}
+          transition={{
+            duration: 0.52,
+            ease: EASE_OUT,
+            delay: reveal && !reduce ? 0.16 + index * step : 0,
+          }}
+        >
+          {segment}
+        </motion.span>
+      ))}
+    </p>
+  );
+}
+
 export function ChatMessage({
   question,
+  reveal = false,
   onRate,
   onSuper,
   onReport,
@@ -56,62 +103,103 @@ export function ChatMessage({
   onCopy,
 }: ChatMessageProps) {
   const answer = question.answer;
+  const reduce = useReducedMotion();
   const mode = MODES[question.mode] ?? MODES.normal;
   const ModeIcon = MODE_ICONS[question.mode] ?? MessageCircle;
   const duration = answer ? formatDuration(answer, question) : null;
+  const workerName = (answer?.worker_name || "碳基小模型").trim();
+  const showDemoBadge = Boolean(answer?.is_demo) && !workerName.includes("演示");
+  const actionDelay = reveal && !reduce && answer?.text
+    ? 0.55 + Math.min(1.1, Math.max(0, splitSegments(answer.text).length - 1) * 0.085)
+    : 0;
 
   return (
     <article className="chat-turn">
-      <div className="message-user">
-        <div>
-          <div className="user-bubble">{question.text}</div>
-          <div className="chat-user-meta">
-            <span className="mode-chip">
-              <ModeIcon size={13} />
-              {mode.shortLabel} · 算力档位 {question.thinking_level}
-            </span>
-          </div>
+      <motion.div
+        className="message-user"
+        initial={
+          reduce ? { opacity: 0 } : { opacity: 0, x: RISE.md, scale: 0.98 }
+        }
+        animate={{ opacity: 1, x: 0, scale: 1 }}
+        transition={
+          reduce
+            ? { duration: 0.2 }
+            : { type: "spring", stiffness: 172, damping: 22, mass: 0.8 }
+        }
+      >
+        <div className="user-bubble">{question.text}</div>
+        <div className="mode-chip">
+          <ModeIcon size={12} aria-hidden="true" />
+          <span>{mode.shortLabel}</span>
+          <span aria-hidden="true">·</span>
+          <span>算力档位 {question.thinking_level}</span>
+          <span aria-hidden="true">·</span>
+          <time dateTime={question.created_at}>{formatTime(question.created_at)}</time>
         </div>
-      </div>
+      </motion.div>
 
       {answer ? (
-        <div className="answer-block chat-answer">
-          <div className="answer-content">
-            <div className="answer-meta">
-              <strong>{answer.worker_name || "碳基小模型"}</strong>
-              {answer.is_demo && <span className="demo-badge">演示值班员</span>}
-              {duration && <span>思考了 {duration}</span>}
+        <motion.div
+          className="answer-block"
+          initial={reduce ? { opacity: 0 } : { opacity: 0, y: RISE.sm }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={reduce ? { duration: 0.2 } : riseTransition}
+        >
+          <div className="answer-meta">
+            <strong>{workerName}</strong>
+            {showDemoBadge && <span className="demo-badge">演示</span>}
+            {duration && <span>思考了 {duration}</span>}
+          </div>
+
+          {reveal && !reduce && (
+            <motion.div
+              className="answer-ink-stroke"
+              aria-hidden="true"
+              initial={{ scaleX: 0, opacity: 0.75 }}
+              animate={{ scaleX: 1, opacity: 0 }}
+              transition={{ duration: 0.7, ease: EASE_OUT }}
+            />
+          )}
+
+          {answer.text && <AnswerText text={answer.text} reveal={reveal} />}
+
+          {answer.image_url && (
+            <motion.div
+              className="answer-media"
+              initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.985 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={
+                reduce ? { duration: 0.2 } : { ...riseTransition, delay: 0.14 }
+              }
+            >
+              <img
+                src={answer.image_url}
+                alt={question.mode === "draw" ? "碳基小模型绘制的作品" : "碳基小模型的图片回答"}
+                loading="lazy"
+              />
+            </motion.div>
+          )}
+
+          {answer.audio_url && (
+            <div className="chat-audio-card">
+              <div>
+                <strong>
+                  {answer.voice_effect > 0 ? `变声效果 ${answer.voice_effect}` : "原声"}
+                </strong>
+                <span>
+                  {answer.speech_text || "来自碳基小模型的一段语音回答"}
+                </span>
+              </div>
+              <audio controls src={answer.audio_url} preload="metadata" />
             </div>
+          )}
 
-            {answer.text && (
-              <p className="answer-text">{answer.text}</p>
-            )}
-
-            {answer.image_url && (
-              <div className="answer-media">
-                <img
-                  src={answer.image_url}
-                  alt={question.mode === "draw" ? "碳基小模型绘制的作品" : "碳基小模型的图片回答"}
-                  loading="lazy"
-                />
-              </div>
-            )}
-
-            {answer.audio_url && (
-              <div className="chat-audio-card">
-                <div>
-                  <strong>
-                    {answer.voice_effect > 0 ? `变声效果 ${answer.voice_effect}` : "原声"}
-                  </strong>
-                  <span>
-                    {answer.speech_text || "来自碳基小模型的一段语音回答"}
-                  </span>
-                </div>
-                <audio controls src={answer.audio_url} preload="metadata" />
-              </div>
-            )}
-
-            <div className="answer-actions">
+          <motion.div
+            className="answer-actions"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.32, ease: EASE_OUT, delay: actionDelay }}
+          >
               {(answer.text || answer.speech_text) && (
                 <button
                   className="answer-action"
@@ -188,13 +276,12 @@ export function ChatMessage({
               >
                 <Ban size={14} /> 禁用
               </button>
-            </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       ) : question.status === "expired" ? (
         <div className="chat-expired">
-          <Ban size={16} />
-          这次没有等到碳基小模型的回答。可以再问一次，或者换你上场。
+          <Ban size={15} aria-hidden="true" />
+          <span>这次没有等到碳基小模型的回答。可以再问一次，或者换你上场。</span>
         </div>
       ) : null}
     </article>

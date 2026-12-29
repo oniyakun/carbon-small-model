@@ -1,5 +1,7 @@
 "use client";
 
+/* eslint-disable @next/next/no-img-element */
+
 import {
   Activity,
   AlarmClock,
@@ -8,6 +10,7 @@ import {
   Clock3,
   Flag,
   Headphones,
+  History,
   Image as ImageIcon,
   MessageSquareText,
   Mic2,
@@ -117,18 +120,7 @@ export function WorkerView({
     return Math.max(0, Math.min(1, 1 - (end - now) / (end - start)));
   })();
 
-  const context = (() => {
-    if (!current) return [];
-    return state.questions
-      .filter(
-        (question) =>
-          question.id !== current.id &&
-          question.room_id === current.room_id &&
-          question.answer,
-      )
-      .slice(0, 3)
-      .reverse();
-  })();
+  const context = state.worker.context ?? [];
 
   const maskedQuestion = current
     ? privacySafeText(current.text, state.mutes)
@@ -415,6 +407,48 @@ export function WorkerView({
               />
             </div>
 
+            {context.length > 0 && (
+              <div className="task-thread">
+                <div className="task-thread-head">
+                  <History size={14} />
+                  这轮对话之前的 {context.length} 条内容
+                </div>
+                <div className="task-thread-body">
+                  {context.map((question) => (
+                    <div className="task-thread-turn" key={question.id}>
+                      <p className="task-thread-question">
+                        {privacySafeText(question.text, state.mutes)}
+                      </p>
+                      {question.answer && (
+                        <div className="task-thread-answer">
+                          <span className="task-thread-name">
+                            {question.answer.worker_name || "上任碳基模型"}
+                          </span>
+                          {question.answer.text && (
+                            <p>{privacySafeText(question.answer.text, state.mutes)}</p>
+                          )}
+                          {question.answer.image_url && (
+                            <img
+                              src={question.answer.image_url}
+                              alt="上一轮的图片回答"
+                              loading="lazy"
+                            />
+                          )}
+                          {question.answer.audio_url && (
+                            <audio
+                              controls
+                              src={question.answer.audio_url}
+                              preload="metadata"
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="task-question">
               <span className="tiny-label">收到的问题</span>
               <blockquote>{maskedQuestion}</blockquote>
@@ -425,26 +459,6 @@ export function WorkerView({
                 {hasMaskedWords && <span>已按你的静音词自动打码</span>}
               </div>
             </div>
-
-            {context.length > 0 && (
-              <details className="task-context">
-                <summary>查看这轮对话的前情（{context.length} 条）</summary>
-                <div className="task-context-list">
-                  {context.map((question) => (
-                    <div key={question.id}>
-                      <span>提问</span>
-                      <p>{privacySafeText(question.text, state.mutes)}</p>
-                      {question.answer?.text && (
-                        <>
-                          <span>上任模型输出</span>
-                          <p>{question.answer.text}</p>
-                        </>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </details>
-            )}
 
             <AnswerTools
               busy={submitting}

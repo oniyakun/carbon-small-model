@@ -5,7 +5,6 @@ import { broadcastRefresh } from "../realtime";
 import { createAdminClient } from "../supabase/admin";
 import type { DeviceRow, ProjectDetail, ProjectMessage, ProjectSummary, ProjectThread } from "../types";
 import { clampText, isMode, randomCode } from "../utils";
-import { buildDemoAnswer, getDemoWorker } from "./demo";
 import { uploadDataUrl } from "./media";
 
 export class ActionError extends Error {
@@ -129,7 +128,6 @@ async function handleAsk(
   if (!text) throw new ActionError("请输入问题");
   const mode = isMode(payload.mode) ? payload.mode : "normal";
   const level = Math.max(1, Math.min(5, Number(payload.level) || 3));
-  const demo = Boolean(payload.demo);
   const newRoom = Boolean(payload.newRoom);
   const roomId = typeof payload.roomId === "string" && payload.roomId ? payload.roomId : null;
   const context = Array.isArray(payload.context)
@@ -149,43 +147,14 @@ async function handleAsk(
     p_context: context,
     p_new_room: newRoom,
     p_room_title: text.slice(0, 24) || "新对话",
-    p_demo: demo,
+    p_demo: false,
   });
-
-  let answerId: string | null = null;
-  if (demo) {
-    const demoWorker = await getDemoWorker(supabase);
-    const demoAnswer = await buildDemoAnswer(supabase, text, mode);
-    const result = await rpcOne<{ answer_id: string; gained: number }>(
-      supabase,
-      "submit_answer",
-      {
-        p_worker: demoWorker,
-        p_question: created.question_id,
-        p_text: demoAnswer.text,
-        p_image: demoAnswer.imageUrl,
-        p_audio: demoAnswer.audioUrl,
-        p_speech: demoAnswer.speechText,
-        p_voice_effect: 0,
-        p_duration: demoAnswer.durationSecs,
-        p_draw_ms: demoAnswer.drawMs,
-        p_blur: false,
-        p_demo: true,
-      },
-    );
-    answerId = result.answer_id;
-    await supabase
-      .from("questions")
-      .update({ assigned_device_id: demoWorker, assigned_at: new Date().toISOString() })
-      .eq("id", created.question_id);
-  }
 
   await broadcastRefresh();
   return {
     questionId: created.question_id,
     roomId: created.room_id,
     credits: created.new_credits,
-    answerId,
   };
 }
 

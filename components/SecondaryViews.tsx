@@ -1317,25 +1317,19 @@ export function TokenView({
   }
 
   return (
-    <main className="view-page sec-page">
-      <PageIntro
-        eyebrow="不可购买 · 不可兑现 · 不可转让"
-        title="算力余额"
-      description="算力只来自真实的碳基劳动：回答问题、被点赞、收到超级赞与值班作答。余额见底时，换你当模型。"
-      />
+    <main className="view-page sec-page token-page">
+      <header className="token-heading">
+        <h1>算力</h1>
+        <p>通过值班回答和获得赞赏积累算力。</p>
+      </header>
 
       <section className="sec-wallet-hero">
         <div>
-          <span>当前可用算力</span>
+          <span>可用余额</span>
           <strong>{formatNumber(state.device.credits)}</strong>
-          <p>
-            每次提问与增值功能都会从这里扣除，余额见底会自然触发“下一位模型就是你”的揭示。
-          </p>
+          <p>用于提问和启用增值功能。</p>
         </div>
-        <div className="sec-wallet-quote" aria-hidden="true">
-          <strong>碳基</strong>
-          <span>劳动所得</span>
-        </div>
+        <span className="token-unit">算力</span>
       </section>
 
       <div className="sec-token-grid">
@@ -1366,7 +1360,7 @@ export function TokenView({
                     )
                   }
                 >
-                  <span className="sec-color-level">Lv.{color.level}</span>
+                  <span className="token-swatch" style={{ background: `linear-gradient(135deg, ${color.colors.join(", ")})` }} aria-hidden="true" />
                   <strong>{color.name}</strong>
                   <small>
                     {active
