@@ -103,7 +103,8 @@ export async function getOrCreateDevice(): Promise<DeviceRow> {
   const authToken = createAuthToken();
   const { data, error } = await supabase
     .from("devices")
-    .insert({ auth_token: authToken, login_code: code, credits: 10 })
+    // The database supplies the starting balance only when the identity is created.
+    .insert({ auth_token: authToken, login_code: code })
     .select(PUBLIC_DEVICE_COLUMNS)
     .single();
   if (error || !data) throw error ?? new Error("创建访客身份失败");

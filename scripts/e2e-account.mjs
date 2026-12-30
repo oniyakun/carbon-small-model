@@ -1,4 +1,4 @@
-// Use a test Supabase project with migrations 001–012. No email is delivered.
+// Use a test Supabase project with all migrations applied. No email is delivered.
 // Stub only the mail provider. Auth, chat storage and account binding use the real APIs.
 import {createServer} from "node:http";
 import {randomUUID,randomBytes} from "node:crypto";
@@ -73,7 +73,12 @@ try{
  const owner=await browser.newContext({serviceWorkers:'block'});
  stage="new visitor";
  const A=(await state(a,true)).device, B=(await state(b,true)).device, O=(await state(owner,true)).device;
- assert(A.login_code && A.credits===10);
+ assert(A.login_code);
+ for (const guest of [A,B,O]) assert.equal(guest.credits,20);
+ // Simulate a returning visitor whose balance is below the initial grant.
+ const remaining=await db.rpc("spend_credits",{p_device:A.id,p_amount:13,p_reason:"test_spend",p_ref:null}).throwOnError();
+ assert.equal(remaining.data,7);
+ assert.equal((await state(a)).device.credits,7);
  const room=randomUUID(),project=randomUUID(),thread=randomUUID();
  await db.from("rooms").insert({id:room,title:"测试记录",device_id:A.id}).throwOnError();
  await db.from("questions").insert(Array.from({length:65},(_,i)=>({text:"跨设备记录 "+(i+1),status:"expired",room_id:room,device_id:A.id,created_at:new Date(Date.now()-(66-i)*60000).toISOString()}))).throwOnError();
@@ -91,7 +96,8 @@ try{
  await button(page,"同意并开始").click();
  await button(page,"使用帮助").click();
  await page.getByRole("heading",{name:"使用帮助"}).waitFor();
- await page.getByText("排队要多久？",{exact:true}).click();
+ await page.getByText("算力怎么花？",{exact:true}).click();
+ await expect(page.getByText("新访客有 20 算力。普通文字提问",{exact:false})).toBeVisible();
 
  stage="registration";
  await button(page,"登录 / 注册").click();
@@ -116,7 +122,7 @@ try{
  assert(verify.ok());
  await page.waitForURL("**/#help");
  await page.waitForTimeout(320);
- const main=await state(a); assert.equal(main.device.id,A.id);assert.equal(main.device.credits,10);
+ const main=await state(a); assert.equal(main.device.id,A.id);assert.equal(main.device.credits,7);
  assert(main.device.account.reminders);assert.equal(main.device.login_code,null);
  assert(!JSON.stringify(main).includes(email));
  await act(b,'login_code',{code:A.login_code},404);
@@ -124,6 +130,7 @@ try{
  stage="cross-device";
  await account(b,B.id,{action:"login",email,password});
  const linked=await state(b);
+ assert.equal(linked.device.credits,7);
  assert.equal(linked.device.id,A.id);assert(linked.moreQuestions);assert.equal(linked.questions.length,60);
  const old=await act(b,"older_questions",{cursor:linked.questions.at(-1).id});
  assert.equal(old.questions.length,5);assert.equal(old.questions.at(-1).text,"跨设备记录 1");assert(!old.more);
