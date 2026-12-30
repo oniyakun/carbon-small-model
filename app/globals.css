@@ -154,7 +154,7 @@ h1, h2, h3 { line-height: 1.4; }
 .segmented button:is([aria-pressed="true"],[aria-selected="true"]) {
   color: var(--ink);
 }
-.drawer-item, .motion-choice { position: relative; isolation: isolate; }
+.motion-choice { position: relative; isolation: isolate; }
 .selection-surface {
   position: absolute;
   inset: 0;

@@ -63,29 +63,33 @@
   gap: 3px;
   margin: 9px 14px 10px;
 }
-.role-switch .motion-choice {
+.role-switch button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-height: 34px;
   gap: 7px;
   color: var(--mute);
+  font-weight: 500;
+  border: 1px solid transparent;
   border-radius: 11px;
   white-space: nowrap;
+  transition: background-color .15s var(--ease-out), color .12s, border-color .15s, box-shadow .15s;
 }
 .role-switch button:hover { color: var(--ink); }
-.role-switch button[aria-pressed=true] { color: var(--ink); font-weight: 550; }
-.role-switch .selection-surface {
+.role-switch button[aria-pressed=true] {
+  color: var(--ink);
   background: #39383f;
-  border: 1px solid #ffffff09;
+  border-color: #ffffff09;
   box-shadow: 0 2px 5px #0002;
 }
+.role-switch button svg, .drawer-item > svg { transition: color .12s; }
 .role-switch button:first-child[aria-pressed=true] svg { color: var(--iris); }
 .role-switch button:last-child[aria-pressed=true] svg { color: var(--peach); }
 .role-switch.compact {
   width: 184px; margin: 0; font-size: 13px; padding: 3px;
 }
-.role-switch.compact .motion-choice { min-height: 31px; gap: 5px; }
+.role-switch.compact button { min-height: 31px; gap: 5px; }
 
 .desktop-sidebar { grid-area: 1 / 1 / 3 / 2; min-height: 0; overflow: hidden; }
 .sidebar-collapsed .desktop-sidebar { visibility: hidden; }
@@ -113,7 +117,9 @@
   overflow: auto;
   overscroll-behavior: contain;
   padding: 5px 12px 20px;
+  animation: drawer-content .14s var(--ease-out);
 }
+@keyframes drawer-content { from { opacity: .72; } }
 .drawer-scroll nav { display: grid; gap: 2px; }
 .drawer-item, .drawer-user, .recent-list summary {
   display: flex; width: 100%; align-items: center;
@@ -122,14 +128,22 @@
   border-radius: 10px;
   text-align: left;
 }
-.drawer-item:hover, .drawer-user:hover { background: var(--hov); }
-.drawer-item.active { color: white; }
-.drawer-item .selection-surface { background: #ffffff10; }
+/* Fade each row in place, even when the previous selection is off-screen. */
+.drawer-item, .drawer-user {
+  transition: background-color .1s ease-out, color .12s ease-out;
+}
+@media (hover: hover) {
+  .drawer-item:hover, .drawer-user:hover { background-color: var(--hov); }
+}
+.drawer :is(.drawer-item, .drawer-user, .icon-btn)[aria-current=page] {
+  background-color: #ffffff16;
+  color: white;
+  transition: background-color .14s var(--ease-out), color .12s ease-out;
+}
 .drawer-item > svg { color: #c8c8cb; }
-.drawer-item.active > svg { color: var(--ink); }
+.drawer-item[aria-current=page] > svg { color: var(--ink); }
 .nav-count, .nav-online { flex: none; margin-left: auto; white-space: nowrap; font-size: 12px; color: var(--peach); }
 .nav-online { color: var(--green); }
-.drawer-user.active { background: var(--hov); }
 .recent-list { margin-top: 21px; padding-top: 14px; border-top: 1px solid #ffffff0e; }
 .recent-list summary {
   font-size: 13px; min-height: 34px; gap: 6px; color: var(--faint);
@@ -194,7 +208,7 @@
 .drawer-signin:hover { background: var(--hov); }
 .drawer-resources { display: flex; align-items: center; justify-content: space-between; padding-left: 12px; gap: 10px; }
 .drawer-resources button { display: inline-flex; align-items: center; min-height: 32px; gap: 6px; font-size: 12px; color: var(--mute); }
-.drawer-resources button:hover { color: var(--ink); }
+.drawer-resources button:hover, .drawer-resources button[aria-current=page] { color: var(--ink); }
 .drawer .older-rooms { font-size: 13px; color: var(--mute); }
 .account-access { display: block; color: var(--iris); font-size: 13px; margin: 16px auto 0; min-height: 26px; }
 .gate-modal .guide-intro { margin-bottom: 20px; }
@@ -223,7 +237,7 @@ dialog.mobile-navigation[open] { padding: 0; justify-items: start; }
   .credit-pill { padding-inline: 9px; gap: 4px; margin-left: 2px; }
   .credit-unit { display: none; }
   .role-switch.compact { width: 145px; }
-  .role-switch.compact .motion-choice svg { display: none; }
+  .role-switch.compact button svg { display: none; }
   .worker-status-pill { font-size: 12px; padding-inline: 6px; gap: 4px; }
 }
 @media (max-width: 410px) {

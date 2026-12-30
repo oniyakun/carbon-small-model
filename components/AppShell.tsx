@@ -498,7 +498,7 @@ export function AppShell() {
     setAccountDialog(mode);
   };
   const sidebar = (
-    <Navigation state={state} roomId={chatSession.roomId} role={role} view={view} go={go}
+    <Navigation state={state} roomId={chatSession.roomId} projectId={projectTarget} role={role} view={view} go={go}
       older={older} onAccount={() => openAccount("register")} onAnswer={openAnswer}
       openChat={openChat} openProjects={openProjects} mobile={drawerOpen}
       close={() => drawerOpen ? setDrawerOpen(false) : setSidebarCollapsed(true)} />

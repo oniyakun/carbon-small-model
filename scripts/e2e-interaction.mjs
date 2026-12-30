@@ -239,6 +239,74 @@ async function connectedUnderline() {
   console.log("PASS heart transition on desktop and mobile, uninterrupted pen, no domain overlap or duplicate line");
 }
 
+async function sidebarSelection() {
+  const { page, state } = await setup();
+  state.questions = Array.from({ length: 24 }, (_, i) => {
+    const created = Date.now() - 60_000 * (i + 1);
+    return {
+      ...question, id: "question-" + i, room_id: "room-" + i,
+      text: "对话 " + (i + 1), created_at: new Date(created).toISOString(),
+      answer: { ...question.answer, id: "answer-" + i, created_at: new Date(created + 1000).toISOString() },
+    };
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  const drawer = page.locator(".desktop-sidebar .drawer");
+  const current = drawer.locator('[aria-current="page"]');
+  const room = name => drawer.getByRole("button", { name, exact: true });
+  await expect(current).toHaveText("新对话");
+  await page.locator(".loading-screen").waitFor({ state: "detached" });
+
+  // Jump over several rows without moving the pointer. The target must own
+  // the background throughout the transition, even on a quick second click.
+  await page.mouse.move(600, 40);
+  const samples = await drawer.evaluate(async root => {
+    const rows = root.querySelectorAll(".sidebar-room");
+    const sample = async row => {
+      row.click();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const box = row.getBoundingClientRect();
+      const highlight = row.querySelector(".selection-surface") ?? row;
+      return {
+        current: row.getAttribute("aria-current"),
+        travel: Math.abs(highlight.getBoundingClientRect().top - box.top),
+        skipped: getComputedStyle(rows[3]).backgroundColor,
+      };
+    };
+    return [await sample(rows[6]), await sample(rows[0]), await sample(rows[7])];
+  });
+  for (const sample of samples) {
+    assert.equal(sample.current, "page");
+    assert(sample.travel < 1);
+    assert.equal(sample.skipped, "rgba(0, 0, 0, 0)");
+  }
+  await expect(current).toHaveText("对话 8");
+  await expect.poll(() => current.evaluate(el => getComputedStyle(el).backgroundColor))
+    .not.toBe("rgba(0, 0, 0, 0)");
+  await room("对话 24").click();
+  await expect(current).toHaveText("对话 24");
+  await expect(room("对话 8")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await room("周末计划").click();
+  await expect(current).toContainText("周末计划");
+  await room("我来答").click();
+  await expect(current).toContainText("我的工位");
+  await drawer.locator(".sidebar-room").filter({ hasText: "猫咪插画" }).click();
+  await expect(current).toContainText("猫咪插画");
+  await page.getByRole("button", { name: "返回委托列表" }).click();
+  await expect(current).toContainText("收到的委托");
+  await room("我的回答").press("Enter");
+  await expect(current).toHaveText("我的回答");
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const mobile = page.locator("dialog.mobile-navigation .drawer");
+  await page.locator(".menu-trigger").click();
+  await expect(mobile.locator('[aria-current="page"]')).toHaveText("我的回答");
+  await mobile.getByRole("button", { name: "我的工位" }).click();
+  await expect(mobile).toHaveCount(0);
+  await page.locator(".menu-trigger").click();
+  await expect(mobile.locator('[aria-current="page"]')).toHaveText("我的工位");
+  console.log("PASS stationary sidebar highlight, rapid jumps, scrolled rooms, commissions, keyboard and mobile drawer");
+}
+
 async function chat() {
   const { page, state, next, button } = await setup();
   const input = page.getByRole("textbox", { name: "输入问题" });
@@ -1050,7 +1118,7 @@ async function backgroundAlerts() {
 }
 
 try {
-  const checks = await Promise.allSettled([launchScreen(), connectedUnderline(), chat(), desk(), worker(), pastedDraft(), projects(), favoriteFlow(), commissionFlow(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts(), cancelAssignedAndReadReply()]);
+  const checks = await Promise.allSettled([launchScreen(), connectedUnderline(), sidebarSelection(), chat(), desk(), worker(), pastedDraft(), projects(), favoriteFlow(), commissionFlow(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts(), cancelAssignedAndReadReply()]);
   for (const check of checks) if (check.status === "rejected") errors.push(check.reason);
   if (errors.length) throw new AggregateError(errors, "Interaction checks failed");
 } finally {
