@@ -53,17 +53,38 @@
 }
 
 .role-switch {
+  --role-gap: 3px;
+  --role-step: calc(100% + var(--role-gap));
+  --role-start: 0px;
   flex: none;
   display: grid;
+  isolation: isolate;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   padding: 4px;
   border-radius: 15px;
   background: #222225;
   border: 1px solid #ffffff06;
-  gap: 3px;
+  gap: var(--role-gap);
   margin: 9px 14px 10px;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
 }
+.role-switch[data-role="ans"] { --role-start: var(--role-step); }
+.role-indicator {
+  grid-area: 1 / 1;
+  z-index: -1;
+  pointer-events: none;
+  background: #39383f;
+  border: 1px solid #ffffff09;
+  border-radius: 11px;
+  box-shadow: 0 2px 5px #0002;
+  transform: translateX(clamp(0px, calc(var(--role-start) + var(--role-drag, 0px)), var(--role-step)));
+  transition: transform .22s cubic-bezier(.22, .8, .3, 1);
+}
+.role-switch[data-sliding] .role-indicator { transition: none; }
 .role-switch button {
+  grid-area: 1 / 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -74,18 +95,13 @@
   border: 1px solid transparent;
   border-radius: 11px;
   white-space: nowrap;
-  transition: background-color .15s var(--ease-out), color .12s, border-color .15s, box-shadow .15s;
+  transition: color .12s;
 }
-.role-switch button:hover { color: var(--ink); }
-.role-switch button[aria-pressed=true] {
-  color: var(--ink);
-  background: #39383f;
-  border-color: #ffffff09;
-  box-shadow: 0 2px 5px #0002;
-}
+.role-switch button:last-of-type { grid-column: 2; }
+.role-switch button:hover, .role-switch button[aria-pressed=true] { color: var(--ink); }
 .role-switch button svg, .drawer-item > svg { transition: color .12s; }
 .role-switch button:first-child[aria-pressed=true] svg { color: var(--iris); }
-.role-switch button:last-child[aria-pressed=true] svg { color: var(--peach); }
+.role-switch button:last-of-type[aria-pressed=true] svg { color: var(--peach); }
 .role-switch.compact {
   width: 184px; margin: 0; font-size: 13px; padding: 3px;
 }

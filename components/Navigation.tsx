@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef, type PointerEvent } from "react";
 import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
 import {
@@ -50,14 +50,60 @@ function LiveCounts({ workers, askers }: AppState["online"]) {
 }
 
 export function RoleSwitch({ role, go, compact = false }: RoleProps & { compact?: boolean }) {
+  const start = useRef<{ id: number; x: number; y: number } | null>(null);
+
+  function begin(event: PointerEvent<HTMLDivElement>) {
+    if (!event.isPrimary || event.button !== 0) return;
+    start.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  }
+
+  function slide(event: PointerEvent<HTMLDivElement>) {
+    const origin = start.current;
+    if (origin?.id !== event.pointerId) return;
+    if (!event.buttons) return finish(event);
+    const track = event.currentTarget;
+    const dx = event.clientX - origin.x;
+    if (!track.hasAttribute("data-sliding")) {
+      const dy = event.clientY - origin.y;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 6) return;
+      if (Math.abs(dy) >= Math.abs(dx)) {
+        start.current = null;
+        return;
+      }
+      // Capture only a horizontal drag. A tap still belongs to its button.
+      track.setPointerCapture(event.pointerId);
+      track.setAttribute("data-sliding", "");
+    }
+    track.style.setProperty("--role-drag", `${dx}px`);
+  }
+
+  function finish(event: PointerEvent<HTMLDivElement>) {
+    const origin = start.current;
+    if (origin?.id !== event.pointerId) return;
+    start.current = null;
+    const track = event.currentTarget;
+    if (!track.hasAttribute("data-sliding")) return;
+    track.removeAttribute("data-sliding");
+    track.style.removeProperty("--role-drag");
+    if (event.type !== "pointerup") return;
+    const dx = event.clientX - origin.x;
+    if (Math.abs(dx) < track.clientWidth * .18) return;
+    const next = dx > 0 ? "ans" : "ask";
+    if (next !== role) go(next);
+  }
+
   return (
-    <div className={cn("role-switch", compact && "compact")} role="group" aria-label="切换角色">
+    <div className={cn("role-switch", compact && "compact")} role="group" aria-label="切换角色"
+      data-role={role} onPointerDown={begin} onPointerMove={slide}
+      onPointerUp={finish} onPointerCancel={finish}
+      onLostPointerCapture={event => { if (event.target === event.currentTarget) finish(event); }}>
       <button type="button" aria-pressed={role === "ask"} onClick={() => go("ask")}>
         <MessagesSquare size={16} aria-hidden />我来问
       </button>
       <button type="button" aria-pressed={role === "ans"} onClick={() => go("ans")}>
         <Coffee size={16} aria-hidden />我来答
       </button>
+      <span className="role-indicator" aria-hidden="true" />
     </div>
   );
 }

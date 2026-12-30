@@ -239,6 +239,60 @@ async function connectedUnderline() {
   console.log("PASS heart transition on desktop and mobile, uninterrupted pen, no domain overlap or duplicate line");
 }
 
+async function roleSwitchMotion() {
+  const { page } = await setup();
+  const desktop = page.locator(".desktop-sidebar .role-switch");
+  const compact = page.locator(".app-header .role-switch");
+  const checkSelection = async (track, label) => {
+    await expect(track.locator('[aria-pressed="true"]')).toHaveText(label);
+    await expect.poll(() => track.evaluate(root => {
+      const selected = root.querySelector('[aria-pressed="true"]').getBoundingClientRect();
+      const indicator = root.querySelector(".role-indicator").getBoundingClientRect();
+      return Math.max(...["left","top","width","height"].map(key => Math.abs(selected[key] - indicator[key])));
+    })).toBeLessThan(1);
+  };
+  await page.locator(".loading-screen").waitFor({state:"detached"});
+  await checkSelection(desktop,"我来问");
+  const travel = await desktop.evaluate(async root => {
+    const buttons = root.querySelectorAll("button");
+    const indicator = root.querySelector(".role-indicator");
+    const from = indicator.getBoundingClientRect();
+    const to = buttons[1].getBoundingClientRect();
+    buttons[1].click();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const slide = indicator.getAnimations().find(animation => animation.transitionProperty === "transform");
+    if (!slide) return false;
+    slide.pause();
+    slide.currentTime = slide.effect.getTiming().duration / 2;
+    const mid = indicator.getBoundingClientRect();
+    const stable = buttons[1].getBoundingClientRect().x === to.x;
+    slide.finish();
+    return stable && mid.x > from.x && mid.x < to.x && mid.y === from.y && mid.width === from.width;
+  });
+  assert(travel, "only the role indicator should move horizontally");
+  await checkSelection(desktop,"我来答");
+  await desktop.getByRole("button",{name:"我来问"}).press("Enter");
+  await checkSelection(desktop,"我来问");
+  const left = await desktop.locator("button").first().boundingBox();
+  const x = left.x + left.width/2, y = left.y + left.height/2;
+  await page.mouse.move(x,y);
+  await page.mouse.down();
+  await page.mouse.move(x + left.width*.55, y, {steps:4});
+  const dragged = await desktop.locator(".role-indicator").boundingBox();
+  assert(Math.abs(dragged.x-left.x-left.width*.55)<1);
+  await page.mouse.up();
+  await checkSelection(desktop,"我来答");
+  for (const width of [820, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await checkSelection(compact,"我来答");
+    await compact.getByRole("button",{name:"我来问"}).click();
+    await checkSelection(compact,"我来问");
+    await compact.getByRole("button",{name:"我来答"}).click();
+    await checkSelection(compact,"我来答");
+  }
+  console.log("PASS horizontal role highlight, fixed labels, keyboard, drag and 3 compact header widths");
+}
+
 async function sidebarSelection() {
   const { page, state } = await setup();
   state.questions = Array.from({ length: 24 }, (_, i) => {
@@ -1118,7 +1172,7 @@ async function backgroundAlerts() {
 }
 
 try {
-  const checks = await Promise.allSettled([launchScreen(), connectedUnderline(), sidebarSelection(), chat(), desk(), worker(), pastedDraft(), projects(), favoriteFlow(), commissionFlow(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts(), cancelAssignedAndReadReply()]);
+  const checks = await Promise.allSettled([launchScreen(), connectedUnderline(), sidebarSelection(), roleSwitchMotion(), chat(), desk(), worker(), pastedDraft(), projects(), favoriteFlow(), commissionFlow(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts(), cancelAssignedAndReadReply()]);
   for (const check of checks) if (check.status === "rejected") errors.push(check.reason);
   if (errors.length) throw new AggregateError(errors, "Interaction checks failed");
 } finally {
