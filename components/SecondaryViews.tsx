@@ -2,9 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Bell, Check, ChevronRight, Heart, Inbox, MessageCircle, RefreshCw, Search, Shield, Star, Trophy,
+  Bell, Brain, Check, ChevronRight, GraduationCap, Heart, Inbox, Layers, LockKeyhole,
+  MessageCircle, RefreshCw, Search, Shield, Star, Trophy, UserRound,
 } from "lucide-react";
-import { EVOLUTION_TITLES as titles, MODEL_COLORS, MODE_ORDER, MODES, PRICES } from "@/lib/config";
+import { MODEL_TITLES, modelTitle, nextModelTitle, MODE_ORDER, MODES, PRICES } from "@/lib/config";
 import type { AppState, FollowUp, ViewName } from "@/lib/types";
 import { ledgerLabels } from "@/lib/ledger";
 import { ago, formatDate, formatNumber, getFollowUp } from "@/lib/utils";
@@ -45,12 +46,15 @@ export function RankingView({ state, act }: Pick<PageProps, "state" | "act">) {
 
   useEffect(() => {
     let cancelled = false;
-    void act("ranking", { period, mode }).then((data) => {
-      if (!cancelled) setResult(data as RankingResult);
-    }).catch((reason) => {
-      if (!cancelled) setError(reason.message || "请稍后重试");
-    }).finally(() => {
-      if (!cancelled) setLoading(false);
+    queueMicrotask(() => {
+      if (cancelled) return;
+      void act("ranking", { period, mode }).then((data) => {
+        if (!cancelled) setResult(data as RankingResult);
+      }).catch((reason) => {
+        if (!cancelled) setError(reason.message || "请稍后重试");
+      }).finally(() => {
+        if (!cancelled) setLoading(false);
+      });
     });
     return () => { cancelled = true; };
   }, [act, period, mode, retry]);
@@ -99,7 +103,7 @@ export function RankingView({ state, act }: Pick<PageProps, "state" | "act">) {
           {result.list.map((entry) => (
             <div key={entry.id} className={`sec-rank-row${entry.me ? " me" : ""}`}>
               <span>{entry.rank}</span>
-              <div><strong>{entry.name}{entry.me && "（我）"}</strong><small>{titles[entry.mv]}</small></div>
+              <div><strong>{entry.name}{entry.me && "（我）"}</strong><small>{modelTitle(entry.mv).name}</small></div>
               <span>{entry.answered}</span><span>{entry.up}</span><span>{entry.superCount}</span>
               <strong>{entry.score}</strong>
             </div>
@@ -122,15 +126,30 @@ const prices = [
   ["修改昵称", PRICES.rename],
 ];
 
+function PigFace() {
+  return (
+    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 10Q1 7 3 3Q7 3 9 6M15 6Q17 3 21 3Q23 7 20 10" />
+      <path d="M2.5 13C2.5 8 7 5.5 12 5.5S21.5 8 21.5 13c0 5-3.7 7.5-9.5 7.5S2.5 18 2.5 13Z" />
+      <path d="M7.2 11v.6m9.6-.6v.6M10.5 15.2v.6m3-.6v.6" />
+      <rect x="7.8" y="12.8" width="8.4" height="5.4" rx="2.7" />
+    </svg>
+  );
+}
+
+const titleIcons = [UserRound, Brain, Layers, GraduationCap, PigFace] as const;
+
 export function TokenView({ state, act, notify }: PageProps) {
   const { busy, run } = usePageAction({ act, notify });
-  const [purchase, setPurchase] = useState<"upgrade" | "boost" | null>(null);
+  const [purchase, setPurchase] = useState<(typeof MODEL_TITLES)[number] | "boost" | null>(null);
   const { device } = state;
-  const next = MODEL_COLORS[device.model_level + 1];
+  const current = modelTitle(device.model_color);
+  const next = nextModelTitle(device.model_level);
   const used = device.daily_date === new Date().toISOString().slice(0, 10) ? device.daily_multimodal_used : 0;
   const quota = device.daily_multimodal_limit;
-  const upgrading = purchase === "upgrade";
-  const cost = upgrading ? next?.price : PRICES.dailyBoost;
+  const upgrade = purchase === "boost" ? null : purchase;
+  const cost = upgrade?.price ?? PRICES.dailyBoost;
 
   return (
     <section className="view-page sec-page token-page">
@@ -140,31 +159,39 @@ export function TokenView({ state, act, notify }: PageProps) {
         <div><dt>今日附件额度已用</dt><dd>{used} <span>/ {quota}</span></dd></div>
       </dl>
       <section className="sec-panel">
-        <h2>演化称号</h2>
-        <p className="sec-field-hint">解锁并切换称号，在榜单上展示个人资历。</p>
-        <div className="sec-color-grid" role="group" aria-label="演化称号">
-          {MODEL_COLORS.map((color) => {
-            const selected = color.level === device.model_color;
-            const unlocked = color.level <= device.model_level;
+        <h2>称号</h2>
+        <p className="sec-field-hint">显示在侧栏和答题榜，解锁后免费切换。</p>
+        <div className="title-list" role="group" aria-label="称号">
+          {MODEL_TITLES.map(title => {
+            const Icon = titleIcons[title.level];
+            const selected = title === current;
+            const unlocked = title.level <= device.model_level;
+            const canBuy = title === next && device.credits >= title.price;
             return (
-              <button key={color.level} type="button" aria-pressed={selected}
-                disabled={!unlocked || busy === "upgrade_model" || selected}
-                onClick={() => void act("set_model_color", { color: color.level }).catch(() => undefined)}>
-                <i aria-hidden style={{ background: `linear-gradient(135deg, ${color.colors.join(", ")})` }} />
-                <strong>{titles[color.level]}</strong>
-                {selected ? <span><Check size={14} /> 使用中</span> : <span>{unlocked ? "可切换" : `${color.price} 算力`}</span>}
+              <button key={title.level} type="button" className="title-row" data-level={title.level}
+                aria-pressed={selected} disabled={selected || !!busy || (!unlocked && !canBuy)}
+                onClick={() => {
+                  if (unlocked) void run("set_model_color", { color: title.level });
+                  else if (canBuy) setPurchase(title);
+                }}>
+                <span className="title-symbol" aria-hidden="true"><Icon size={20} /></span>
+                <span className="title-copy">
+                  <strong>{title.name}</strong>
+                  <small>{title.description}</small>
+                </span>
+                <span className="title-state">
+                  {selected ? <><Check size={19} aria-hidden /><span className="sr-only">使用中</span></>
+                    : unlocked ? "切换"
+                    : canBuy ? <span className="title-unlock">{title.price} 算力解锁</span>
+                    : <><LockKeyhole size={13} aria-hidden />{title.price} 算力</>}
+                </span>
               </button>
             );
           })}
         </div>
-        {next ? <div className="sec-setting-row">
-          <div>
-            <strong>下一称号 · {titles[next.level]}</strong>
-            <p>{device.credits < next.price ? `还差 ${next.price - device.credits} 算力` : `消耗 ${next.price} 算力`}</p>
-          </div>
-          <button type="button" className="pill-btn small" disabled={!!busy || device.credits < next.price}
-            onClick={() => setPurchase("upgrade")}>解锁称号</button>
-        </div> : <p className="sec-field-hint">已解锁全部称号</p>}
+        {next && device.credits < next.price && <p className="sec-field-hint">
+          再攒 {next.price - device.credits} 算力，就能解锁「{next.name}」。
+        </p>}
       </section>
       <section className="sec-panel">
         <div className="sec-setting-row sec-form-row">
@@ -196,16 +223,17 @@ export function TokenView({ state, act, notify }: PageProps) {
             </div>
           ))}
       </section>
-      {purchase && <ConfirmDialog title={upgrading ? `解锁「${titles[next?.level]}」？` : "增加今日附件额度？"}
-        label={upgrading ? "确认解锁" : "确认增加"} busy={!!busy} disabled={device.credits < cost}
+      {purchase && <ConfirmDialog title={upgrade ? `解锁「${upgrade.name}」？` : "增加今日附件额度？"}
+        label={upgrade ? "确认解锁" : "确认增加"} busy={!!busy}
+        disabled={device.credits < cost || (!!upgrade && upgrade !== next)}
         onClose={() => setPurchase(null)}
         onConfirm={async () => {
           setPurchase(null);
-          if (upgrading) await run("upgrade_model", {}, `已解锁「${titles[next.level]}」`);
+          if (upgrade) await run("upgrade_model", { level: upgrade.level }, `已解锁「${upgrade.name}」`);
           else await run("boost", {}, "今天又能多回 10 次啦");
         }}>
         <p>将扣除 {cost} 算力，当前余额 {device.credits} 算力。
-          {upgrading ? "解锁后会自动使用新称号。" : "增加的 10 次额度仅限今日使用。"}</p>
+          {upgrade ? "解锁后会自动使用新称号。" : "增加的 10 次额度仅限今日使用。"}</p>
       </ConfirmDialog>}
     </section>
   );

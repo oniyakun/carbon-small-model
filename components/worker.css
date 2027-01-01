@@ -191,6 +191,7 @@
 }
 
 .task-question-meta { color: var(--mute); font-size: 12px; text-align: left; margin-top: 6px; }
+.task-thread .task-timeout-note { color: var(--peach); font-size: 13px; margin-top: 8px; }
 .task-thread-turn + .task-thread-turn { margin-top: 24px; }
 .task-thread-answer { display: grid; justify-items: start; gap: 6px; margin-top: 14px; }
 .task-thread-answer[data-mine=true] { justify-items: end; }

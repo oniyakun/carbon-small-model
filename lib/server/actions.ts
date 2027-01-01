@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { MODEL_COLORS, PRICES, type Mode } from "../config";
+import { MODEL_TITLES, nextModelTitle, PRICES, type Mode } from "../config";
 import { clearSessionCookie, createLoginCode, getOrCreateDevice, setSessionCookie } from "../auth";
 import { broadcastRefresh } from "../realtime";
 import { createAdminClient } from "../supabase/admin";
@@ -925,10 +925,11 @@ async function handleSettings(
     return { value: Boolean(payload.value) };
   }
   if (action === "upgrade_model") {
-    if (device.model_level >= MODEL_COLORS.length - 1) {
-      throw new ActionError("你已解锁全部演化称号");
+    const next = nextModelTitle(device.model_level);
+    if (!next) throw new ActionError("你已解锁全部称号");
+    if (payload.level !== undefined && payload.level !== next.level) {
+      throw new ActionError("称号进度已更新，请重新确认。", 409);
     }
-    const next = MODEL_COLORS[device.model_level + 1];
     await rpcOne<number>(supabase, "spend_credits", {
       p_device: device.id,
       p_amount: next.price,
@@ -943,7 +944,10 @@ async function handleSettings(
     return { level: next.level };
   }
   if (action === "set_model_color") {
-    const color = Math.max(0, Math.min(device.model_level, Number(payload.color) || 0));
+    const color = payload.color;
+    if (typeof color !== "number" || !Number.isInteger(color) || !MODEL_TITLES[color] || color > device.model_level) {
+      throw new ActionError("请先解锁这个称号。");
+    }
     await supabase.from("devices").update({ model_color: color }).eq("id", device.id).throwOnError();
     after(() => broadcastRefresh([device.id]));
     return { color };
@@ -1095,7 +1099,7 @@ async function handleSettings(
         .or(`owner_device_id.eq.${device.id},worker_device_id.eq.${device.id}`),
       supabase
         .from("worker_sessions")
-        .update({ online: false, current_question_id: null })
+        .update({ online: false, current_question_id: null, timeout_streak: 0 })
         .eq("device_id", device.id),
     ]);
     await supabase

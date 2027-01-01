@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Copy, ImageIcon, LoaderCircle, X } from "lucide-react";
-import { EVOLUTION_TITLES, MODES, thinkingLabel } from "@/lib/config";
+import { modelTitle, MODES, thinkingLabel } from "@/lib/config";
 import { preferenceText, promptCaption } from "@/lib/messages";
 import { ledgerLabels } from "@/lib/ledger";
 import { Account } from "./Account";
@@ -170,7 +170,7 @@ function UserDetail({ data, actions }: { data: Profile; actions: Actions }) {
     <div className={s.chips}>
       <span className={s.state} data-tone={data.restricted ? "warm" : "green"}>{data.restricted ? "仅限文字" : "正常"}</span>
       <span>{data.working ? "正在上班" : "未上班"}</span>
-      <span>{EVOLUTION_TITLES[data.model_color]}</span>
+      <span>{modelTitle(data.model_color).name}</span>
     </div>
     {data.restriction_note && <p className={s.bodyText}>限制原因　{data.restriction_note}</p>}
     <dl className={s.details}>

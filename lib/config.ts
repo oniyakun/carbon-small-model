@@ -1,7 +1,6 @@
 export const PRODUCT_NAME = "能工智人";
 export const PRODUCT_TAGLINE = "100% 碳基参数 · 0% 硅基算力";
 export const PRODUCT_DESCRIPTION = "在能工智人，每个人都是碳基小模型。想问就问，想答就上班！用文字、照片、画作和语音交换彼此的奇思妙想。";
-export const EVOLUTION_TITLES = ["早期人族", "南方古猿", "能人", "直立人", "海德堡人", "尼安德特人", "智人"];
 
 export type Mode = "normal" | "photo" | "draw" | "voice";
 
@@ -69,15 +68,22 @@ export function thinkingLabel(level: number) {
   return THINKING_LABELS[level - 1] ?? THINKING_LABELS[2];
 }
 
-export const MODEL_COLORS = [
-  { name: "石墨灰", level: 0, price: 0, colors: ["#8b929e", "#4b5059"] },
-  { name: "电光蓝", level: 1, price: 50, colors: ["#55a9ff", "#5f6cff"] },
-  { name: "苔藓绿", level: 2, price: 100, colors: ["#49d69b", "#1b9a72"] },
-  { name: "星云紫", level: 3, price: 200, colors: ["#bd7cff", "#6e5cf5"] },
-  { name: "警报红", level: 4, price: 300, colors: ["#ff746c", "#d82f48"] },
-  { name: "鎏金", level: 5, price: 500, colors: ["#ffd35a", "#f08b22"] },
-  { name: "全息彩虹", level: 6, price: 1000, colors: ["#ff6b7a", "#ffd25a", "#5fe0a2", "#57b8ff", "#a77bff"] },
+export const MODEL_TITLES = [
+  { level: 0, price: 0, name: "Human", description: "日常聊天，靠三餐续航。" },
+  { level: 1, price: 50, name: "Human Thinking", description: "想得更久，不一定更好。" },
+  { level: 2, price: 100, name: "Human Agent", description: "攻略我来做，出门靠你。" },
+  { level: 3, price: 200, name: "中国大学生", description: "明早交？今晚就能做完。" },
+  { level: 4, price: 300, name: "群友猪猪", description: "猪。偶尔拱出好点子。" },
 ] as const;
+
+// Previously equipped tiers 5 and 6 display the last title without rewriting the saved tier.
+export function modelTitle(equipped: number) {
+  return MODEL_TITLES[Math.min(equipped, MODEL_TITLES.length - 1)] ?? MODEL_TITLES[0];
+}
+
+export function nextModelTitle(unlocked: number) {
+  return MODEL_TITLES.find(title => title.level === unlocked + 1);
+}
 
 export const PRICES = {
   superLike: 1,

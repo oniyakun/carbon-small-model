@@ -187,6 +187,7 @@ export interface AppState {
   presenceKey: string;
   worker: {
     online: boolean;
+    timeout_streak: number;
     modes: Mode[];
     current_question: QuestionRecord | null;
     context: QuestionRecord[];

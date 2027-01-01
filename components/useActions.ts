@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { MODEL_COLORS, MODES, PRICES, type Mode } from "@/lib/config";
+import { nextModelTitle, MODES, PRICES, type Mode } from "@/lib/config";
 import { applyChange, mutationKey, type Change } from "@/lib/optimistic";
 import type { AppState } from "@/lib/types";
 
@@ -17,7 +17,7 @@ function actionCost(action: string, p: Payload, state: AppState) {
     case "project_super": return PRICES.superLike;
     case "boost": return PRICES.dailyBoost;
     case "set_name": return state.device.display_name && state.device.display_name !== p.name ? PRICES.rename : 0;
-    case "upgrade_model": return MODEL_COLORS[state.device.model_level + 1]?.price ?? 0;
+    case "upgrade_model": return nextModelTitle(state.device.model_level)?.price ?? 0;
     case "project_new_thread": return PRICES.newProjectThread;
     case "add_favorite_model": return PRICES.favoriteModel;
     default: return 0;

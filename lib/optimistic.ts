@@ -122,7 +122,7 @@ export function applyChange(state: AppState, change: Change, result?: Payload): 
         : base.worker.modes;
       return {
         ...base,
-        worker: { ...base.worker, online, modes,
+        worker: { ...base.worker, online, modes, timeout_streak: 0,
           ...(!online && result ? { current_question: null, context: [] } : {}) },
         online: { ...base.online, workers: Math.max(0, base.online.workers + Number(online) - Number(base.worker.online)) },
       };
@@ -131,7 +131,7 @@ export function applyChange(state: AppState, change: Change, result?: Payload): 
     case "answer": {
       const task = state.worker.current_question;
       if (!task || task.id !== p.questionId || !result) return base;
-      const next = { ...base, worker: { ...base.worker, current_question: null, context: [] } };
+      const next = { ...base, worker: { ...base.worker, current_question: null, context: [], timeout_streak: 0 } };
       return action === "skip_job" ? next : withDevice(next, {
         credits: credits + Number(result.gained ?? task.reward),
         stats_answered: base.device.stats_answered + 1,

@@ -1,4 +1,4 @@
-import { MODEL_COLORS, MODES, type Mode } from "./config";
+import { MODES, type Mode } from "./config";
 import type { FollowUp, NotificationRecord } from "./types";
 
 export function getFollowUp(item: NotificationRecord): FollowUp | null {
@@ -44,10 +44,6 @@ export function ago(value: string | number | Date) {
 
 export function modeLabel(mode: Mode) {
   return MODES[mode]?.label ?? mode;
-}
-
-export function modelColors(color: number) {
-  return MODEL_COLORS[Math.max(0, Math.min(6, color))]?.colors ?? MODEL_COLORS[0].colors;
 }
 
 export function isMode(value: unknown): value is Mode {

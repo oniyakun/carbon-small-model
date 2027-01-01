@@ -5,7 +5,7 @@ import {
   ChevronDown, CircleHelp, Coffee, Inbox, MessagesSquare, MessageSquareText,
   PanelLeftClose, Search, Settings, SquarePen, Trophy, X,
 } from "lucide-react";
-import { EVOLUTION_TITLES, NAV_LABELS, PRODUCT_NAME } from "@/lib/config";
+import { modelTitle, NAV_LABELS, PRODUCT_NAME } from "@/lib/config";
 import type { AppState, ViewName } from "@/lib/types";
 import { cn, formatNumber } from "@/lib/utils";
 
@@ -220,7 +220,7 @@ export function Navigation({ role, go, view, state, roomId, projectId, openChat,
         <button className="drawer-user" aria-current={view === "settings" ? "page" : undefined} onClick={() => go("settings")} aria-label="设置" title="设置">
           <span className="drawer-identity">
             <span className="truncate">{state.device.display_name || "匿名用户"}</span>
-            <small>碳基小模型 · {EVOLUTION_TITLES[state.device.model_color]}</small>
+            <small>碳基小模型 · {modelTitle(state.device.model_color).name}</small>
           </span>
           <Settings size={18} />
         </button>

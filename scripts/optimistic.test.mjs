@@ -103,6 +103,19 @@ test("a shift starts immediately, and a late answer receipt cannot clear a newer
   assert.equal(sent.device.stats_answered, 3);
 });
 
+test("a missed turn survives unrelated actions until a real answer, skip or new shift", () => {
+  const state = { ...original, worker: { ...original.worker, online: true, timeout_streak: 1,
+    current_question: { id: "desk", reward: 1 } } };
+  const answer = change("answer", { questionId: "desk" });
+  assert.equal(applyChange(state, answer).worker.timeout_streak, 1);
+  assert.equal(applyChange(state, answer, { gained: 1 }).worker.timeout_streak, 0);
+  assert.equal(applyChange(state, change("skip_job", { questionId: "desk" }), { skipped: true }).worker.timeout_streak, 0);
+  assert.equal(applyChange(state, change("commission_answer", { questionId: "private" }), { gained: 1 }).worker.timeout_streak, 1);
+  const stopped = { ...state, worker: { ...state.worker, online: false, current_question: null, timeout_streak: 2 } };
+  assert.equal(applyChange(stopped, change("toggle_worker", { online: true })).worker.timeout_streak, 0);
+  assert.equal(stopped.worker.timeout_streak, 2);
+});
+
 test("preference never determines the attachment, queue deadline or price", () => {
   const request = change("ask", { mode: "photo", imageDataUrl: "data:image/webp;base64,local", preference: "voice",
     text: "能认出来吗", level: 1 }, 2);

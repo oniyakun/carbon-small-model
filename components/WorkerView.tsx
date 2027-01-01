@@ -64,6 +64,7 @@ export function WorkerView(props: WorkerViewProps) {
 function WorkerDesk({ state, act, onOpenTask, onOpenTokens, handingIn }: WorkerViewProps) {
   const { device, worker, queue } = state;
   const { online, current_question: current } = worker;
+  const autoEnded = !online && worker.timeout_streak === 2;
   const [confirmation, setConfirmation] = useState(false);
 
   async function change(confirmed = false) {
@@ -86,12 +87,13 @@ function WorkerDesk({ state, act, onOpenTask, onOpenTokens, handingIn }: WorkerV
       <main className="view-page sec-page worker-desk">
         <section className={cn("worker-presence", online && "is-online")}>
           <div className="desk-intro">
-            <h1>{!online ? "准备好上班了吗？" : handingIn ? "正在交接…" : current ? "来题啦！" : "上班中，等题来！"}</h1>
+            <h1>{autoEnded ? "已自动下班" : !online ? "准备好上班了吗？" : handingIn ? "正在交接…" : current ? "来题啦！" : "上班中，等题来！"}</h1>
             <p role="status">
-              {!online
-                ? "收到问题后，你可以打字、发图或录一段语音。"
+              {autoEnded ? "连续两题超时，题目已交还。准备好就再来上班吧！"
+                : !online ? "收到问题后，你可以打字、发图或录一段语音。"
                 : handingIn ? "稍等一下，正在同步这道题。"
                 : current ? privacySafeText(current.text, state.mutes)
+                : worker.timeout_streak === 1 ? "刚才错过一题，下题再超时就会自动下班。"
                 : `现在有 ${state.online.workers} 人上班，${queue.waiting} 个问题排队。新题会自动弹出。`}
             </p>
             <div className="shift-actions">
@@ -126,7 +128,8 @@ function WorkerDesk({ state, act, onOpenTask, onOpenTokens, handingIn }: WorkerV
           <summary><ShieldCheck size={17} />上班须知<ChevronDown size={16} /></summary>
           <ul>
             <li>上班后可以切到其他标签页。来题时会响一声，标签页标题也会闪动。</li>
-            <li>别关掉页面哦。浏览器静音或冻结后台标签页时，提醒可能会迟到。</li>
+            <li>连续两题超时会自动下班。及时回答或主动跳过，计数就清零。</li>
+            <li>离开前记得点「下班休息」。浏览器静音或冻结后台标签页时，提醒可能会迟到。</li>
             <li>回复偏好只是对方的心愿，怎么回答由你决定。</li>
             <li>用自己的话回答，不复制其他 AI 的回复。</li>
             <li>请保护隐私，避免透露真实姓名、住址、学校和联系方式。</li>
@@ -288,6 +291,8 @@ function WorkerTask({
           <div className="task-question-meta">
             {question !== promptCaption(current) && "已过滤屏蔽词 · "}思考强度 · {thinkingLabel(current.thinking_level)} · {formatTime(current.created_at)}
           </div>
+          {state.worker.timeout_streak === 1 && !expired &&
+            <p className="task-timeout-note">上一题已超时，这题再超时就会自动下班。</p>}
         </div>
 
         <div className="task-controls">
@@ -299,7 +304,7 @@ function WorkerTask({
           </button>
         </div>
         {expired ? (
-          <p className="task-expired" role="status">{busy === "answer" ? "正在提交回答…" : "本题已超时，正在接下一题…"}</p>
+          <p className="task-expired" role="status">{busy === "answer" ? "正在提交回答…" : "本题已超时，正在同步工位…"}</p>
         ) : (
           <form className="answer-tool answer-text-tool" onSubmit={event => {
             event.preventDefault();

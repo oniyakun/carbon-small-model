@@ -191,6 +191,7 @@ async function loadPromptRecords(db: SupabaseClient, viewer: DeviceRow, data: Db
 
 type WorkerState = {
   online: boolean;
+  timeout_streak: number;
   modes: Mode[];
   current_question_id: string | null;
   claimed_owner: string | null;
@@ -420,6 +421,7 @@ export async function buildAppState(
       .update("presence:v1:" + deviceId).digest("base64url"),
     worker: {
       online: Boolean(currentSession?.online),
+      timeout_streak: currentSession.timeout_streak ?? 0,
       modes: currentSession.modes,
       current_question: currentQuestion,
       context: workerContext,

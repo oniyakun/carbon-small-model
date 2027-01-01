@@ -130,6 +130,9 @@ export function AppShell() {
     }
     const previous = stateRef.current;
     if (previous?.device.id === next.device.id) {
+      if (previous.worker.online && !next.worker.online && next.worker.timeout_streak === 2) {
+        notify("连续两题超时，已帮你自动下班。");
+      }
       const favoriteNotice = next.notifications.find(item => item.kind === "model_favorite" && !item.read_at);
       if (favoriteNotice && !previous.notifications.some(item => item.id === favoriteNotice.id)) {
         notify(favoriteNotice.title);

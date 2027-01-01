@@ -31,7 +31,7 @@ function fixture() {
       daily_multimodal_limit: 20, daily_multimodal_used: 0, daily_date: timestamp.slice(0, 10),
       accept_dm: true, link_global: false,
     },
-    worker: { online: false, modes: ["normal"], current_question: null, context: [] },
+    worker: { online: false, timeout_streak: 0, modes: ["normal"], current_question: null, context: [] },
     online: { workers: 2, askers: 0 }, queue: { waiting: 0, workers: 2, est_seconds: 0 },
     questions: [structuredClone(question)], room_id: "r1", projects: [owner, job], favorites: [], favoriteCount: 0,
     notifications: [{ id: "n1", title: "新回复", body: "打开看看", created_at: timestamp, kind: "answer" }],
@@ -484,6 +484,76 @@ async function chat() {
   console.log("PASS queued/assigned draft lock, independent rooms, reply context, optimistic chat and rollback");
 }
 
+async function modelTitles() {
+  const {page, state, next, button} = await setup();
+  const names = ["Human", "Human Thinking", "Human Agent", "中国大学生", "群友猪猪"];
+  const list = page.getByRole("group", {name:"称号", exact:true});
+  const rows = list.locator(".title-row");
+  const active = list.locator('[aria-pressed="true"]');
+  const identity = page.locator(".desktop-sidebar .drawer-identity small");
+  const sync = () => page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.locator(".credit-pill").click();
+  await expect(rows.locator("strong")).toHaveText(names);
+  await expect(active).toContainText("Human");
+  await expect(rows.nth(2)).toBeDisabled();
+  await rows.nth(1).click();
+  await expect(page.getByRole("dialog")).toContainText("Human Thinking");
+  await button("确认解锁").click();
+  const buy = await next("upgrade_model");
+  assert.equal(buy.payload.level,1);
+  await expect(active).toContainText("Human Thinking");
+  await expect(identity).toContainText("Human Thinking");
+  await expect(page.locator(".credit-pill")).toContainText("70");
+  Object.assign(state.device,{credits:70,model_level:1,model_color:1});
+  buy.succeed({level:1});
+  await expect(rows.first()).toBeEnabled();
+  await expect(page.getByText("再攒 30 算力，就能解锁「Human Agent」。")).toBeVisible();
+  await rows.first().click();
+  const change=await next("set_model_color");
+  assert.equal(change.payload.color,0);
+  await expect(active.locator("strong")).toHaveText("Human");
+  change.fail();
+  await expect(active.locator("strong")).toHaveText("Human Thinking");
+  for (const level of [5,6]) {
+    Object.assign(state.device,{model_level:level,model_color:level,credits:1500+level});
+    await sync();
+    await expect(page.locator(".credit-pill")).toContainText(String(1500+level));
+    await expect(active.locator("strong")).toHaveText("群友猪猪");
+    await expect(identity).toContainText("群友猪猪");
+    await expect(rows).toHaveCount(5);
+    await expect(list.locator(".title-unlock")).toHaveCount(0);
+    await expect(rows.filter({hasText:"切换"})).toHaveCount(4);
+  }
+  await rows.nth(3).click();
+  const equip=await next("set_model_color");
+  assert.equal(equip.payload.color,3);
+  state.device.model_color=3;
+  equip.succeed({color:3});
+  await expect(identity).toContainText("中国大学生");
+  await expect(page.locator(".credit-pill")).toContainText("1506");
+  for(const width of [320,390,1280]) {
+    await page.setViewportSize({width,height:850});
+    // The desktop sidebar animates closed when crossing the mobile breakpoint.
+    await expect.poll(() => list.evaluate(el => {
+      const buttons = [...el.querySelectorAll("button")];
+      const height = buttons[0].getBoundingClientRect().height;
+      return buttons.every(row => {
+        const box = row.getBoundingClientRect();
+        const status = row.querySelector(".title-state").getBoundingClientRect();
+        return row.scrollWidth <= row.clientWidth + 1 && Math.abs(box.height - height) < 1 &&
+          Math.abs(box.y + box.height / 2 - status.y - status.height / 2) < 1;
+      });
+    })).toBe(true);
+  }
+  await button("我来答").click();
+  await button("答题榜").click();
+  const rank=await next("ranking");
+  const entries=[0,1,2,3,4,5,6].map((mv,i)=>({id:String(i),rank:i+1,name:"小模型"+i,mv,answered:10,up:1,superCount:0,score:13}));
+  rank.succeed({list:entries,mine:entries[0]});
+  await expect(page.locator(".sec-rank-row small")).toHaveText([...names,"群友猪猪","群友猪猪"]);
+  console.log("PASS five titles, purchase, switch rollback, old tiers, prices, responsive alignment and leaderboard");
+}
+
 async function desk() {
   const { page, state, next, button, holdRead } = await setup(390);
   await button("我来答").click();
@@ -536,7 +606,7 @@ async function desk() {
   const stale = holdRead();
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   const release = await stale;
-  await button("解锁称号").click();
+  await page.getByRole("button", { name: /Human Thinking.*50 算力解锁/ }).click();
   await button("确认解锁").click();
   const purchase = await next("upgrade_model");
   await expect(page.locator(".token-page .sec-stats dd").first()).toHaveText("70");
@@ -1106,6 +1176,57 @@ async function workerMedia() {
   console.log("PASS worker dialogue sides, media choice, compressed image and fake microphone MP3");
 }
 
+async function shiftTimeouts() {
+  const {page, state, button, next} = await setup(1280);
+  const refresh = () => page.evaluate(() => window.dispatchEvent(new Event("online")));
+  const desk = page.locator(".worker-presence");
+  const task = page.locator(".task-window");
+  const assigned = id => ({ ...question, id, text: "随机题 " + id, status: "assigned", answer: null,
+    assigned_at: new Date().toISOString(), deadline: new Date(Date.now() + 2500).toISOString() });
+  await button("我来答").click();
+  state.worker.online=true;
+  state.worker.current_question=assigned("A");
+  await refresh();
+  await expect(task).toContainText("随机题 A");
+  await expect(task.locator(".task-timeout-note")).toHaveCount(0);
+  state.worker.timeout_streak=1;
+  state.worker.current_question=null;
+  await expect(desk).toContainText("刚才错过一题", {timeout:9000});
+  await expect(button("下班休息")).toBeVisible();
+  await page.reload({waitUntil:"domcontentloaded",timeout:30000});
+  await expect(desk).toContainText("刚才错过一题");
+  state.worker.current_question=assigned("B");
+  await refresh();
+  await expect(task).toContainText("随机题 B");
+  await expect(task.locator(".task-timeout-note")).toContainText("这题再超时就会自动下班");
+  await button("收起回答窗口").click();
+  await expect(desk.getByRole("button", {name:"继续回答"})).toBeVisible();
+  Object.assign(state.worker,{online:false,timeout_streak:2,current_question:null});
+  state.online.workers--;
+  await expect(desk).toContainText("已自动下班", {timeout:9000});
+  await expect(task).toHaveCount(0);
+  await expect(page.locator(".worker-status-pill")).toHaveCount(0);
+  await expect(page.locator(".live-count.workers dd")).toContainText("1");
+  await expect(page.getByText("连续两题超时，已帮你自动下班。",{exact:true})).toHaveCount(1);
+  await refresh();
+  await expect(button("开始上班！")).toBeVisible();
+  await button("开始上班！").click();
+  const start=await next("toggle_worker");
+  assert(start.payload.online);
+  await expect(desk).not.toContainText("已自动下班");
+  start.fail();
+  await expect(desk).toContainText("已自动下班");
+  await button("开始上班！").click();
+  const restart=await next("toggle_worker");
+  Object.assign(state.worker,{online:true,timeout_streak:0});
+  state.online.workers++;
+  restart.succeed({online:true});
+  await expect(button("下班休息")).toBeVisible();
+  await expect(desk).not.toContainText("错过一题");
+  await expect(desk).not.toContainText("已自动下班");
+  console.log("PASS first timeout warning across reload, second timeout while minimized, automatic shift end and manual restart");
+}
+
 async function backgroundAlerts() {
   const queue = new Map();
   const { page, button, next, state } = await setup(1280, false, queue);
@@ -1172,7 +1293,7 @@ async function backgroundAlerts() {
 }
 
 try {
-  const checks = await Promise.allSettled([launchScreen(), connectedUnderline(), sidebarSelection(), roleSwitchMotion(), chat(), desk(), worker(), pastedDraft(), projects(), favoriteFlow(), commissionFlow(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts(), cancelAssignedAndReadReply()]);
+  const checks = await Promise.allSettled([launchScreen(), connectedUnderline(), sidebarSelection(), roleSwitchMotion(), chat(), desk(), modelTitles(), worker(), pastedDraft(), projects(), favoriteFlow(), commissionFlow(), historyAndFeedback(), freeMessages(), workerMedia(), backgroundAlerts(), shiftTimeouts(), cancelAssignedAndReadReply()]);
   for (const check of checks) if (check.status === "rejected") errors.push(check.reason);
   if (errors.length) throw new AggregateError(errors, "Interaction checks failed");
 } finally {

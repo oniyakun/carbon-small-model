@@ -24,7 +24,7 @@ export const ledgerLabels: Record<string, string> = {
   project_super_like: "委托超级点赞",
   project_super_like_earn: "委托超级赞奖励",
   rename: "修改昵称",
-  model_color_upgrade: "解锁演化称号",
+  model_color_upgrade: "解锁称号",
   daily_boost: "增加委托附件额度",
   daily_bonus: "每日碳基津贴",
   signup_bonus: "初始算力",
