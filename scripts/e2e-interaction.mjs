@@ -556,6 +556,9 @@ async function modelTitles() {
 
 async function desk() {
   const { page, state, next, button, holdRead } = await setup(390);
+  // This page starts with reduced motion already enabled. No leftover
+  // launch underline may cover the desk or the titles below.
+  await expect(page.locator(".loading-screen")).toHaveCount(0);
   await button("我来答").click();
   await button("开始上班！").click();
   const start = await next("toggle_worker");

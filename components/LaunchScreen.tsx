@@ -89,7 +89,9 @@ export function LaunchScreen({ error, retry }: { error: string | null; retry: ()
   useLayoutEffect(() => {
     if (present) return;
     if (reduce || !screen.current || document.hidden) {
-      finish();
+      // AnimatePresence registers the exit in its parent layout effect.
+      // Completing synchronously here can leave the loading line over the app.
+      queueMicrotask(() => finish());
       return;
     }
     return continueLine(screen.current, () => finish());

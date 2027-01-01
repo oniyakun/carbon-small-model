@@ -79,5 +79,6 @@
 .screen[data-offline=true] .glyph { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .screen * { animation: none !important; }
+  .screen[inert] { display: none; }
   .trail { opacity: 1; }
 }
